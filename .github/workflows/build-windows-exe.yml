@@ -34,9 +34,9 @@ jobs:
       - name: Build frontend and backend
         shell: pwsh
         run: |
-          pnpm nx run web:build:production --output-style=stream
+          pnpm nx run web:build:production --parallel=1 --output-style=stream
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:backend
+          pnpm nx run electron-backend:build:production --parallel=1 --output-style=stream
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows app
