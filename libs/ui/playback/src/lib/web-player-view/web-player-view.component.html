@@ -36,6 +36,7 @@
                 @if (channel(); as channel) {
                     <app-html-video-player
                         [channel]="$any(channel)"
+						[dashBufferDuration]="dashBufferDuration()"
                         [fullscreenTarget]="fullscreenSurface"
                         [mediaTitle]="resolvedMediaTitle()"
                         [upNext]="upNext()"

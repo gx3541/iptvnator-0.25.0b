@@ -232,6 +232,9 @@ export const SettingsStore = signalStore(
                     player: store.player(),
                     webPlayerSharedControls:
                         store.webPlayerSharedControls?.() !== false,
+                    dashBufferDuration:
+						store.dashBufferDuration?.() ??
+						DEFAULT_SETTINGS.dashBufferDuration,
                     playerAmbientMode:
                         store.playerAmbientMode?.() ??
                         DEFAULT_SETTINGS.playerAmbientMode,
