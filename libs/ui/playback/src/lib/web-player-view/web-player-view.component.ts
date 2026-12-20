@@ -185,9 +185,9 @@ export class WebPlayerViewComponent implements OnDestroy {
         const raw =
             store.dashBufferDuration?.() ?? store.settings?.()?.dashBufferDuration;
         if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-            return 20;
+            return 3;
         }
-        return Math.max(10, Math.min(30, Math.round(raw)));
+        return Math.max(1, Math.min(30, Math.round(raw)));
     });
     readonly reloadToken = signal(0);
     readonly externalRecoveryState = this.externalRecovery.states;

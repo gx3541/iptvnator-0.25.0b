@@ -49,7 +49,7 @@ import { merge } from 'rxjs';
     styles: [':host { display: contents; }'],
 })
 export class SettingsPlaybackSectionComponent {
-    readonly dashBufferDurationOptions = [10, 15, 20, 25, 30] as const;
+    readonly dashBufferDurationOptions = [1, 3, 5, 8, 10, 15, 20, 25, 30] as const;
     readonly mpvPlayerArgumentsPlaceholder = [
         '--ontop',
         '--autofit=640x360',

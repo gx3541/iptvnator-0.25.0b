@@ -84,7 +84,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
     readonly isLive = input(true);
     readonly interactionEnabled = input(true);
     readonly showCaptions = input(false);
-    readonly dashBufferDuration = input(20);
+    readonly dashBufferDuration = input(3);
     readonly mediaTitle = input<PlayerMediaTitle | null>(null);
     readonly upNext = input<PlayerUpNextItem | null>(null);
     /** Catch-up programmes drawn as track segments; null draws one. */

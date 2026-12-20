@@ -15,7 +15,7 @@ import {
 export const DEFAULT_SETTINGS: Settings = {
     player: VideoPlayer.VideoJs,
     webPlayerSharedControls: true,
-    dashBufferDuration: 20,
+    dashBufferDuration: 3,
     playerAmbientMode: false,
     detailTrailerBackdrop: false,
     playerUpNextRail: true,

@@ -31,8 +31,8 @@ export interface ShakaVideoSessionConfig {
 }
 
 const DASH_MIME_TYPE = 'application/dash+xml';
-const DEFAULT_BUFFER_SECONDS = 20;
-const MIN_BUFFER_SECONDS = 10;
+const DEFAULT_BUFFER_SECONDS = 3;
+const MIN_BUFFER_SECONDS = 1;
 const MAX_BUFFER_SECONDS = 30;
 
 const PLAYER_REFRESH_EVENTS = [
@@ -171,7 +171,7 @@ export class ShakaVideoSession {
         player.configure({
             streaming: {
                 bufferingGoal: bufferSeconds,
-                rebufferingGoal: Math.min(bufferSeconds, 10),
+                rebufferingGoal: Math.min(bufferSeconds, 3),
                 bufferBehind: bufferSeconds,
             },
         });

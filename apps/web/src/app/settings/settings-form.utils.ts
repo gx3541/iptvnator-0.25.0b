@@ -32,19 +32,25 @@ import {
     VideoPlayer,
 } from '@iptvnator/shared/interfaces';
 
-const DEFAULT_DASH_BUFFER_DURATION = 20;
-const MIN_DASH_BUFFER_DURATION = 10;
+const DEFAULT_DASH_BUFFER_DURATION = 3;
+const MIN_DASH_BUFFER_DURATION = 1;
 const MAX_DASH_BUFFER_DURATION = 30;
+const ALLOWED_DASH_BUFFER_DURATIONS = [1, 3, 5, 8, 10, 15, 20, 25, 30] as const;
 
 export function normalizeDashBufferDuration(value: unknown): number {
     const parsed = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(parsed)) {
         return DEFAULT_DASH_BUFFER_DURATION;
     }
-    return Math.max(
+    const rounded = Math.max(
         MIN_DASH_BUFFER_DURATION,
         Math.min(MAX_DASH_BUFFER_DURATION, Math.round(parsed))
     );
+    return ALLOWED_DASH_BUFFER_DURATIONS.includes(
+        rounded as (typeof ALLOWED_DASH_BUFFER_DURATIONS)[number]
+    )
+        ? rounded
+        : DEFAULT_DASH_BUFFER_DURATION;
 }
 
 /**
