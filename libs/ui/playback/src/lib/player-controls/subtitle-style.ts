@@ -1,4 +1,3 @@
-$code = @'
 import {
 DEFAULT_SUBTITLE_STYLE,
 SUBTITLE_HORIZONTAL_OFFSET_MAX,
@@ -104,9 +103,3 @@ if (rounded === 0) {
 const magnitude = Math.abs(rounded).toFixed(1);
 return `${rounded > 0 ? '+' : '-'}${magnitude} s`;
 }
-'@
-[System.IO.File]::WriteAllText(
-"$PWD\libs\ui\playback\src\lib\player-controls\subtitle-style.ts",
-$code,
-(New-Object System.Text.UTF8Encoding($false))
-)
