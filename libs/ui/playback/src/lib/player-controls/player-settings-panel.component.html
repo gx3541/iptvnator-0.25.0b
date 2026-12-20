@@ -289,7 +289,7 @@
                         class="player-settings__subheading"
                         [id]="headingId('subtitle-outline')"
                     >
-                        Outline (1px - 10px)
+                        Outline (1px - 2px)
                     </h4>
                     <div
                         class="player-settings__seg"
@@ -361,23 +361,23 @@
                     </div>
                     <h4
                         class="player-settings__subheading"
-                        [id]="headingId('subtitle-horizontal-offset')"
+                        [id]="headingId('subtitle-vertical-offset')"
                     >
-                        Horizontal Offset ({{
+                        Vertical Offset ({{
                             state().subtitleStyle.horizontalOffsetPercent
                         }}%)
                     </h4>
                     <div class="player-settings__slider-row">
                         <input
                             type="range"
-                            [min]="subtitleHorizontalOffsetMin"
-                            [max]="subtitleHorizontalOffsetMax"
+                            [min]="subtitleVerticalOffsetMin"
+                            [max]="subtitleVerticalOffsetMax"
                             step="5"
                             [value]="
                                 state().subtitleStyle.horizontalOffsetPercent
                             "
                             [attr.aria-labelledby]="
-                                headingId('subtitle-horizontal-offset')
+                                headingId('subtitle-vertical-offset')
                             "
                             (input)="
                                 subtitleSettings().setHorizontalOffsetPercent(

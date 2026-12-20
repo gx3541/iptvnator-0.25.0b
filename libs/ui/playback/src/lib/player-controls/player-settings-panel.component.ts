@@ -40,10 +40,11 @@ let nextPanelId = 0;
 
 /**
  * The settings surface behind the dock's `tune` button: audio, subtitles
- * (tracks, file loading, delay, size and color), quality, speed and aspect
- * ratio in one place. Wide players show it as a right-hand panel beside the
- * video, compact players as a bottom sheet. It only renders state and
- * forwards choices to the collaborators the controls component owns.
+ * (tracks, file loading, delay, size, color, outline, alignment and vertical
+ * offset), quality, speed and aspect ratio in one place. Wide players show it
+ * as a right-hand panel beside the video, compact players as a bottom sheet.
+ * It only renders state and forwards choices to the collaborators the controls
+ * component owns.
  */
 @Component({
     selector: 'app-player-settings-panel',
@@ -91,10 +92,11 @@ export class PlayerSettingsPanelComponent implements OnDestroy {
     readonly subtitleColorPresets = SUBTITLE_COLOR_PRESETS;
     readonly subtitleDelayStep = SUBTITLE_DELAY_STEP_SECONDS;
     readonly subtitleDelayLabel = subtitleDelayLabel;
-	readonly subtitleOutlineWidthPresets = SUBTITLE_OUTLINE_WIDTH_PRESETS;
+    readonly subtitleOutlineWidthPresets = SUBTITLE_OUTLINE_WIDTH_PRESETS;
     readonly subtitleHorizontalAlignPresets = SUBTITLE_HORIZONTAL_ALIGN_PRESETS;
-    readonly subtitleHorizontalOffsetMin = SUBTITLE_HORIZONTAL_OFFSET_MIN;
-    readonly subtitleHorizontalOffsetMax = SUBTITLE_HORIZONTAL_OFFSET_MAX;
+    // Bridge to horizontalOffsetPercent constants until the schema exposes verticalOffsetPercent.
+    readonly subtitleVerticalOffsetMin = SUBTITLE_HORIZONTAL_OFFSET_MIN;
+    readonly subtitleVerticalOffsetMax = SUBTITLE_HORIZONTAL_OFFSET_MAX;
 
     /** The control that opened the panel, and whether the keyboard did. */
     private readonly opener = document.activeElement;

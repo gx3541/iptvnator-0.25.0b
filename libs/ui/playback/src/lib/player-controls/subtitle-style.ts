@@ -2,6 +2,9 @@ import {
     DEFAULT_SUBTITLE_STYLE,
     SUBTITLE_HORIZONTAL_OFFSET_MAX,
     SUBTITLE_HORIZONTAL_OFFSET_MIN,
+    SUBTITLE_OUTLINE_MAX_PX,
+    SUBTITLE_OUTLINE_MIN_PX,
+    SUBTITLE_OUTLINE_STEP_PX,
     type PlayerSubtitleStyle,
     type SubtitleHorizontalAlign,
     isDefaultSubtitleStyle,
@@ -14,6 +17,9 @@ export {
     SUBTITLE_DELAY_LIMIT_SECONDS,
     SUBTITLE_HORIZONTAL_OFFSET_MAX,
     SUBTITLE_HORIZONTAL_OFFSET_MIN,
+    SUBTITLE_OUTLINE_MAX_PX,
+    SUBTITLE_OUTLINE_MIN_PX,
+    SUBTITLE_OUTLINE_STEP_PX,
     SUBTITLE_SIZE_MAX_PERCENT,
     SUBTITLE_SIZE_MIN_PERCENT,
     clampSubtitleDelay,
@@ -24,10 +30,6 @@ export type { SubtitleHorizontalAlign };
 
 export const SUBTITLE_STYLE_STORAGE_KEY = 'subtitleStyle';
 
-export const SUBTITLE_OUTLINE_MIN_PX = 1;
-export const SUBTITLE_OUTLINE_MAX_PX = 2;
-export const SUBTITLE_OUTLINE_STEP_PX = 0.1;
-
 export const SUBTITLE_SIZE_PRESETS: ReadonlyArray<PlayerPreset<number>> = [
     { value: 75, label: '75%' },
     { value: 100, label: '100%' },
@@ -36,12 +38,19 @@ export const SUBTITLE_SIZE_PRESETS: ReadonlyArray<PlayerPreset<number>> = [
     { value: 200, label: '200%' },
 ];
 
+const OUTLINE_PRESET_COUNT =
+    Math.round(
+        (SUBTITLE_OUTLINE_MAX_PX - SUBTITLE_OUTLINE_MIN_PX) /
+            SUBTITLE_OUTLINE_STEP_PX
+    ) + 1;
+
 export const SUBTITLE_OUTLINE_WIDTH_PRESETS: ReadonlyArray<
     PlayerPreset<number>
-> = Array.from({ length: 11 }, (_, idx) => {
-    const value = Number((1 + idx * 0.1).toFixed(1));
-    const label = Number.isInteger(value) ? `${value}px` : `${value}`;
-    return { value, label };
+> = Array.from({ length: OUTLINE_PRESET_COUNT }, (_, idx) => {
+    const value = Number(
+        (SUBTITLE_OUTLINE_MIN_PX + idx * SUBTITLE_OUTLINE_STEP_PX).toFixed(1)
+    );
+    return { value, label: `${value}px` };
 });
 
 export const SUBTITLE_HORIZONTAL_ALIGN_PRESETS: ReadonlyArray<

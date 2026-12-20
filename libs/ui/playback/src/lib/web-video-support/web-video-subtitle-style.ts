@@ -11,12 +11,12 @@ let nextStyleScopeId = 0;
 
 /**
  * Applies the shared subtitle style to a web engine's native cue rendering
- * through a scoped `::cue` rule and text-track display overrides, while keeping
- * the cue background transparent and adding a black text outline (1-10px,
- * default 1px) plus horizontal alignment/offset support.
+ * through a scoped `::cue` rule and WebKit display container overrides, while
+ * keeping the cue background transparent, adding a black outline (1-2px in
+ * 0.1px steps), supporting horizontal alignment, and applying vertical offset.
  *
  * The style is read from and persisted to the shared localStorage preference,
- * so it survives sessions and is shared with the Embedded MPV engine[cite: 2].
+ * so it survives sessions and is shared with the Embedded MPV engine.
  */
 export class WebVideoSubtitleStyle {
     private style: PlayerSubtitleStyle = readStoredSubtitleStyle();
@@ -56,6 +56,7 @@ export class WebVideoSubtitleStyle {
         }
         this.video.classList.remove(this.scopeClass);
         this.video.style.removeProperty('--subtitle-outline-px');
+        this.video.style.removeProperty('--subtitle-offset-y');
         this.video.style.removeProperty('--subtitle-offset-x');
         this.video = null;
     }
@@ -69,14 +70,18 @@ export class WebVideoSubtitleStyle {
         const style = normalizeSubtitleStyle(this.style);
         const shadowCss = buildOutlineShadow(style.outlineWidth, OUTLINE_COLOR);
 
+        // Bridge field until PlayerSubtitleStyle migrates to verticalOffsetPercent.
+        const verticalOffsetPercent = style.horizontalOffsetPercent;
+
         video.style.setProperty(
             '--subtitle-outline-px',
             `${style.outlineWidth}px`
         );
         video.style.setProperty(
-            '--subtitle-offset-x',
-            `${style.horizontalOffsetPercent}%`
+            '--subtitle-offset-y',
+            `${verticalOffsetPercent}%`
         );
+        video.style.removeProperty('--subtitle-offset-x');
 
         const declarations: string[] = [
             'background: transparent !important',
@@ -109,7 +114,7 @@ export class WebVideoSubtitleStyle {
         const rules: string[] = [
             `.${this.scopeClass}::cue { ${declarations.join('; ')}; }`,
             `.${this.scopeClass}::-webkit-media-text-track-container { display: flex; align-items: flex-end; justify-content: ${justifyContent}; }`,
-            `.${this.scopeClass}::-webkit-media-text-track-display { position: relative; left: auto; right: auto; transform: translateX(${style.horizontalOffsetPercent}%) !important; text-align: ${style.horizontalAlign} !important; }`,
+            `.${this.scopeClass}::-webkit-media-text-track-display { position: relative; left: auto; right: auto; transform: translateY(${verticalOffsetPercent}%) !important; text-align: ${style.horizontalAlign} !important; }`,
         ];
 
         this.styleElement.textContent = rules.join('\n');

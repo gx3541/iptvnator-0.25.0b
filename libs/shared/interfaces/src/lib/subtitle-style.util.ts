@@ -9,7 +9,8 @@
  * lowercase CSS hex color, or null for the engine default.
  * `outlineWidth` is clamped to [1, 2] px in 0.1px steps (default 1px black outline).
  * `horizontalAlign` controls text alignment ('left' | 'center' | 'right').
- * `horizontalOffsetPercent` shifts cues horizontally in [-40, 40]%.
+ * `horizontalOffsetPercent` shifts cues in [-40, 40]%; used as the vertical
+ * offset bridge until the schema migrates to `verticalOffsetPercent`.
  */
 export type SubtitleHorizontalAlign = 'left' | 'center' | 'right';
 
