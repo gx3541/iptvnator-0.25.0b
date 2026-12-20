@@ -7,7 +7,7 @@
  *
  * `sizePercent` is clamped to [25, 400] (100 = engine default). `color` is a
  * lowercase CSS hex color, or null for the engine default.
- * `outlineWidth` is clamped to [1, 10] px (default 1px black outline).
+ * `outlineWidth` is clamped to [1, 2] px in 0.1px steps (default 1px black outline).
  * `horizontalAlign` controls text alignment ('left' | 'center' | 'right').
  * `horizontalOffsetPercent` shifts cues horizontally in [-40, 40]%.
  */
@@ -25,7 +25,8 @@ export const SUBTITLE_DELAY_LIMIT_SECONDS = 60;
 export const SUBTITLE_SIZE_MIN_PERCENT = 25;
 export const SUBTITLE_SIZE_MAX_PERCENT = 400;
 export const SUBTITLE_OUTLINE_MIN_PX = 1;
-export const SUBTITLE_OUTLINE_MAX_PX = 10;
+export const SUBTITLE_OUTLINE_MAX_PX = 2;
+export const SUBTITLE_OUTLINE_STEP_PX = 0.1;
 export const SUBTITLE_HORIZONTAL_OFFSET_MIN = -40;
 export const SUBTITLE_HORIZONTAL_OFFSET_MAX = 40;
 
@@ -79,7 +80,7 @@ export function normalizeSubtitleStyle(value: unknown): PlayerSubtitleStyle {
                   SUBTITLE_OUTLINE_MIN_PX,
                   Math.min(
                       SUBTITLE_OUTLINE_MAX_PX,
-                      Math.round(candidate.outlineWidth)
+                      Math.round(candidate.outlineWidth * 10) / 10
                   )
               )
             : DEFAULT_SUBTITLE_STYLE.outlineWidth;

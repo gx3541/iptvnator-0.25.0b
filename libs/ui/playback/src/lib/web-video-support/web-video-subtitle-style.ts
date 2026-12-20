@@ -11,12 +11,12 @@ let nextStyleScopeId = 0;
 
 /**
  * Applies the shared subtitle style to a web engine's native cue rendering
- * through a scoped `::cue` rule, while keeping the cue background transparent
- * and adding a black text outline (1-10px, default 1px) plus horizontal
- * alignment/offset support.
+ * through a scoped `::cue` rule and text-track display overrides, while keeping
+ * the cue background transparent and adding a black text outline (1-10px,
+ * default 1px) plus horizontal alignment/offset support.
  *
  * The style is read from and persisted to the shared localStorage preference,
- * so it survives sessions and is shared with the Embedded MPV engine.
+ * so it survives sessions and is shared with the Embedded MPV engine[cite: 2].
  */
 export class WebVideoSubtitleStyle {
     private style: PlayerSubtitleStyle = readStoredSubtitleStyle();
@@ -82,7 +82,7 @@ export class WebVideoSubtitleStyle {
             'background: transparent !important',
             'background-color: transparent !important',
             `text-shadow: ${shadowCss} !important`,
-            `text-align: ${style.horizontalAlign}`,
+            `text-align: ${style.horizontalAlign} !important`,
         ];
 
         if (style.sizePercent !== 100) {
@@ -99,31 +99,42 @@ export class WebVideoSubtitleStyle {
             doc.head.appendChild(this.styleElement);
         }
 
+        const justifyContent =
+            style.horizontalAlign === 'left'
+                ? 'flex-start'
+                : style.horizontalAlign === 'right'
+                  ? 'flex-end'
+                  : 'center';
+
         const rules: string[] = [
             `.${this.scopeClass}::cue { ${declarations.join('; ')}; }`,
+            `.${this.scopeClass}::-webkit-media-text-track-container { display: flex; align-items: flex-end; justify-content: ${justifyContent}; }`,
+            `.${this.scopeClass}::-webkit-media-text-track-display { position: relative; left: auto; right: auto; transform: translateX(${style.horizontalOffsetPercent}%) !important; text-align: ${style.horizontalAlign} !important; }`,
         ];
-
-        if (style.horizontalOffsetPercent !== 0) {
-            rules.push(
-                `.${this.scopeClass}::cue-region { transform: translateX(${style.horizontalOffsetPercent}%); }`
-            );
-        }
 
         this.styleElement.textContent = rules.join('\n');
     }
 }
 
 function buildOutlineShadow(px: number, color: string): string {
-    const shadows: string[] = [];
-    const radiusSq = px * px + px;
+    const clamped = Number.isFinite(px) ? Math.max(0, px) : 0;
+    if (clamped === 0) {
+        return `0 0 0 ${color}`;
+    }
 
-    for (let x = -px; x <= px; x++) {
-        for (let y = -px; y <= px; y++) {
+    const radius = Math.max(1, Math.ceil(clamped));
+    const shadows: string[] = [];
+
+    for (let x = -radius; x <= radius; x++) {
+        for (let y = -radius; y <= radius; y++) {
             if (x === 0 && y === 0) {
                 continue;
             }
-            if (x * x + y * y <= radiusSq) {
-                shadows.push(`${x}px ${y}px 0 ${color}`);
+            const dist = Math.hypot(x, y);
+            if (dist <= clamped + 0.35) {
+                const ox = Number(((x / radius) * clamped).toFixed(2));
+                const oy = Number(((y / radius) * clamped).toFixed(2));
+                shadows.push(`${ox}px ${oy}px 0 ${color}`);
             }
         }
     }
