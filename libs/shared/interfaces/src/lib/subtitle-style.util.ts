@@ -4,26 +4,38 @@
  * rules live HERE so the two sides cannot drift: the renderer applies them to
  * user input, and the main process re-applies the exact same rules to
  * untrusted IPC payloads (deliberate defense-in-depth, same implementation).
- */
-
-/**
- * Engine-neutral subtitle presentation preferences. `sizePercent` is relative
- * to the engine's default rendering size (100 = default); `color` is a
+ *
+ * `sizePercent` is clamped to [25, 400] (100 = engine default). `color` is a
  * lowercase CSS hex color, or null for the engine default.
+ * `outlineWidth` is clamped to [1, 10] px (default 1px black outline).
+ * `horizontalAlign` controls text alignment ('left' | 'center' | 'right').
+ * `horizontalOffsetPercent` shifts cues horizontally in [-40, 40]%.
  */
+export type SubtitleHorizontalAlign = 'left' | 'center' | 'right';
+
 export interface PlayerSubtitleStyle {
     sizePercent: number;
     color: string | null;
+    outlineWidth: number;
+    horizontalAlign: SubtitleHorizontalAlign;
+    horizontalOffsetPercent: number;
 }
-
-export const DEFAULT_SUBTITLE_STYLE: PlayerSubtitleStyle = {
-    sizePercent: 100,
-    color: null,
-};
 
 export const SUBTITLE_DELAY_LIMIT_SECONDS = 60;
 export const SUBTITLE_SIZE_MIN_PERCENT = 25;
 export const SUBTITLE_SIZE_MAX_PERCENT = 400;
+export const SUBTITLE_OUTLINE_MIN_PX = 1;
+export const SUBTITLE_OUTLINE_MAX_PX = 10;
+export const SUBTITLE_HORIZONTAL_OFFSET_MIN = -40;
+export const SUBTITLE_HORIZONTAL_OFFSET_MAX = 40;
+
+export const DEFAULT_SUBTITLE_STYLE: PlayerSubtitleStyle = {
+    sizePercent: 100,
+    color: null,
+    outlineWidth: 1,
+    horizontalAlign: 'center',
+    horizontalOffsetPercent: 0,
+};
 
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 
@@ -60,12 +72,51 @@ export function normalizeSubtitleStyle(value: unknown): PlayerSubtitleStyle {
         HEX_COLOR_PATTERN.test(candidate.color)
             ? candidate.color.toLowerCase()
             : null;
-    return { sizePercent, color };
+    const outlineWidth =
+        typeof candidate.outlineWidth === 'number' &&
+        Number.isFinite(candidate.outlineWidth)
+            ? Math.max(
+                  SUBTITLE_OUTLINE_MIN_PX,
+                  Math.min(
+                      SUBTITLE_OUTLINE_MAX_PX,
+                      Math.round(candidate.outlineWidth)
+                  )
+              )
+            : DEFAULT_SUBTITLE_STYLE.outlineWidth;
+    const horizontalAlign: SubtitleHorizontalAlign =
+        candidate.horizontalAlign === 'left' ||
+        candidate.horizontalAlign === 'right' ||
+        candidate.horizontalAlign === 'center'
+            ? candidate.horizontalAlign
+            : DEFAULT_SUBTITLE_STYLE.horizontalAlign;
+    const horizontalOffsetPercent =
+        typeof candidate.horizontalOffsetPercent === 'number' &&
+        Number.isFinite(candidate.horizontalOffsetPercent)
+            ? Math.max(
+                  SUBTITLE_HORIZONTAL_OFFSET_MIN,
+                  Math.min(
+                      SUBTITLE_HORIZONTAL_OFFSET_MAX,
+                      Math.round(candidate.horizontalOffsetPercent)
+                  )
+              )
+            : DEFAULT_SUBTITLE_STYLE.horizontalOffsetPercent;
+
+    return {
+        sizePercent,
+        color,
+        outlineWidth,
+        horizontalAlign,
+        horizontalOffsetPercent,
+    };
 }
 
 export function isDefaultSubtitleStyle(style: PlayerSubtitleStyle): boolean {
     return (
         style.sizePercent === DEFAULT_SUBTITLE_STYLE.sizePercent &&
-        style.color === DEFAULT_SUBTITLE_STYLE.color
+        style.color === DEFAULT_SUBTITLE_STYLE.color &&
+        style.outlineWidth === DEFAULT_SUBTITLE_STYLE.outlineWidth &&
+        style.horizontalAlign === DEFAULT_SUBTITLE_STYLE.horizontalAlign &&
+        style.horizontalOffsetPercent ===
+            DEFAULT_SUBTITLE_STYLE.horizontalOffsetPercent
     );
 }

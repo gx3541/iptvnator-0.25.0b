@@ -285,6 +285,107 @@
                             ></button>
                         }
                     </div>
+                    <h4
+                        class="player-settings__subheading"
+                        [id]="headingId('subtitle-outline')"
+                    >
+                        Outline (1px - 10px)
+                    </h4>
+                    <div
+                        class="player-settings__seg"
+                        appSettingsRadioGroup
+                        [attr.aria-labelledby]="headingId('subtitle-outline')"
+                    >
+                        @for (
+                            preset of subtitleOutlineWidthPresets;
+                            track preset.value
+                        ) {
+                            <button
+                                type="button"
+                                class="player-settings__seg-item"
+                                [appSettingsRadio]="
+                                    preset.value ===
+                                    state().subtitleStyle.outlineWidth
+                                "
+                                [class.player-settings__seg-item--selected]="
+                                    preset.value ===
+                                    state().subtitleStyle.outlineWidth
+                                "
+                                (click)="
+                                    subtitleSettings().setOutlineWidth(
+                                        preset.value
+                                    )
+                                "
+                            >
+                                {{ preset.label }}
+                            </button>
+                        }
+                    </div>
+                    <h4
+                        class="player-settings__subheading"
+                        [id]="headingId('subtitle-horizontal-align')"
+                    >
+                        Horizontal Align
+                    </h4>
+                    <div
+                        class="player-settings__seg"
+                        appSettingsRadioGroup
+                        [attr.aria-labelledby]="
+                            headingId('subtitle-horizontal-align')
+                        "
+                    >
+                        @for (
+                            preset of subtitleHorizontalAlignPresets;
+                            track preset.value
+                        ) {
+                            <button
+                                type="button"
+                                class="player-settings__seg-item"
+                                [appSettingsRadio]="
+                                    preset.value ===
+                                    state().subtitleStyle.horizontalAlign
+                                "
+                                [class.player-settings__seg-item--selected]="
+                                    preset.value ===
+                                    state().subtitleStyle.horizontalAlign
+                                "
+                                (click)="
+                                    subtitleSettings().setHorizontalAlign(
+                                        preset.value
+                                    )
+                                "
+                            >
+                                {{ preset.label }}
+                            </button>
+                        }
+                    </div>
+                    <h4
+                        class="player-settings__subheading"
+                        [id]="headingId('subtitle-horizontal-offset')"
+                    >
+                        Horizontal Offset ({{
+                            state().subtitleStyle.horizontalOffsetPercent
+                        }}%)
+                    </h4>
+                    <div class="player-settings__slider-row">
+                        <input
+                            type="range"
+                            [min]="subtitleHorizontalOffsetMin"
+                            [max]="subtitleHorizontalOffsetMax"
+                            step="5"
+                            [value]="
+                                state().subtitleStyle.horizontalOffsetPercent
+                            "
+                            [attr.aria-labelledby]="
+                                headingId('subtitle-horizontal-offset')
+                            "
+                            (input)="
+                                subtitleSettings().setHorizontalOffsetPercent(
+                                    +$any($event.target).value
+                                )
+                            "
+                        />
+                    </div>
                 </div>
             }
         </section>

@@ -2,7 +2,10 @@ import type {
     PlayerController,
     PlayerSubtitleStyle,
 } from './player-controls.model';
-import { clampSubtitleDelay } from './subtitle-style';
+import {
+    clampSubtitleDelay,
+    type SubtitleHorizontalAlign,
+} from './subtitle-style';
 
 export interface ControlsSubtitleSettingsDeps {
     controller: () => PlayerController;
@@ -11,10 +14,10 @@ export interface ControlsSubtitleSettingsDeps {
 }
 
 /**
- * Owns the delay/size/color interactions of the subtitle popover: guard on the
- * capability, keep the controls revealed, clamp, and forward the command. The
- * popover intentionally stays open — these settings are tuned iteratively
- * against the running video.
+ * Owns the delay/size/color/outline/alignment interactions of the subtitle
+ * popover: guard on the capability, keep the controls revealed, clamp, and
+ * forward the command. The popover intentionally stays open — these settings
+ * are tuned iteratively against the running video.
  */
 export class ControlsSubtitleSettings {
     constructor(private readonly deps: ControlsSubtitleSettingsDeps) {}
@@ -38,6 +41,27 @@ export class ControlsSubtitleSettings {
     setColor(color: string | null): void {
         const controller = this.deps.controller();
         this.applyStyle({ ...controller.state().subtitleStyle, color });
+    }
+
+    setOutlineWidth(outlineWidth: number): void {
+        const controller = this.deps.controller();
+        this.applyStyle({ ...controller.state().subtitleStyle, outlineWidth });
+    }
+
+    setHorizontalAlign(horizontalAlign: SubtitleHorizontalAlign): void {
+        const controller = this.deps.controller();
+        this.applyStyle({
+            ...controller.state().subtitleStyle,
+            horizontalAlign,
+        });
+    }
+
+    setHorizontalOffsetPercent(horizontalOffsetPercent: number): void {
+        const controller = this.deps.controller();
+        this.applyStyle({
+            ...controller.state().subtitleStyle,
+            horizontalOffsetPercent,
+        });
     }
 
     private applyDelay(seconds: number): void {

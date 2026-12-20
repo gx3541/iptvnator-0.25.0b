@@ -1,18 +1,19 @@
 import type { PlayerSubtitleStyle } from '../player-controls/player-controls.model';
 import {
-    isDefaultSubtitleStyle,
     normalizeSubtitleStyle,
     persistSubtitleStyle,
     readStoredSubtitleStyle,
 } from '../player-controls/subtitle-style';
 
+const OUTLINE_COLOR = '#000000';
+
 let nextStyleScopeId = 0;
 
 /**
- * Applies the shared subtitle style (size/color) to a web engine's native cue
- * rendering through a scoped `::cue` rule. Native `TextTrack` cues — embedded
- * tracks, hls.js-managed tracks, and user-loaded external files — all render
- * through the browser's cue display, so one rule covers every source kind.
+ * Applies the shared subtitle style to a web engine's native cue rendering
+ * through a scoped `::cue` rule, while keeping the cue background transparent
+ * and adding a black text outline (1-10px, default 1px) plus horizontal
+ * alignment/offset support.
  *
  * The style is read from and persisted to the shared localStorage preference,
  * so it survives sessions and is shared with the Embedded MPV engine.
@@ -27,7 +28,7 @@ export class WebVideoSubtitleStyle {
         if (this.video === video) {
             return;
         }
-        this.video?.classList.remove(this.scopeClass);
+        this.detachVideoState();
         this.video = video;
         video.classList.add(this.scopeClass);
         this.applyCss();
@@ -44,10 +45,19 @@ export class WebVideoSubtitleStyle {
     }
 
     destroy(): void {
-        this.video?.classList.remove(this.scopeClass);
-        this.video = null;
+        this.detachVideoState();
         this.styleElement?.remove();
         this.styleElement = null;
+    }
+
+    private detachVideoState(): void {
+        if (!this.video) {
+            return;
+        }
+        this.video.classList.remove(this.scopeClass);
+        this.video.style.removeProperty('--subtitle-outline-px');
+        this.video.style.removeProperty('--subtitle-offset-x');
+        this.video = null;
     }
 
     private applyCss(): void {
@@ -56,20 +66,30 @@ export class WebVideoSubtitleStyle {
             return;
         }
 
-        if (isDefaultSubtitleStyle(this.style)) {
-            this.styleElement?.remove();
-            this.styleElement = null;
-            return;
-        }
+        const style = normalizeSubtitleStyle(this.style);
+        const shadowCss = buildOutlineShadow(style.outlineWidth, OUTLINE_COLOR);
 
-        const declarations: string[] = [];
-        if (this.style.sizePercent !== 100) {
-            // Percentage resolves against the browser's video-size-derived
-            // default cue font size, so it scales with the player box.
-            declarations.push(`font-size: ${this.style.sizePercent}%`);
+        video.style.setProperty(
+            '--subtitle-outline-px',
+            `${style.outlineWidth}px`
+        );
+        video.style.setProperty(
+            '--subtitle-offset-x',
+            `${style.horizontalOffsetPercent}%`
+        );
+
+        const declarations: string[] = [
+            'background: transparent !important',
+            'background-color: transparent !important',
+            `text-shadow: ${shadowCss} !important`,
+            `text-align: ${style.horizontalAlign}`,
+        ];
+
+        if (style.sizePercent !== 100) {
+            declarations.push(`font-size: ${style.sizePercent}%`);
         }
-        if (this.style.color) {
-            declarations.push(`color: ${this.style.color}`);
+        if (style.color) {
+            declarations.push(`color: ${style.color}`);
         }
 
         const doc = video.ownerDocument;
@@ -78,6 +98,35 @@ export class WebVideoSubtitleStyle {
             this.styleElement = doc.createElement('style');
             doc.head.appendChild(this.styleElement);
         }
-        this.styleElement.textContent = `.${this.scopeClass}::cue { ${declarations.join('; ')}; }`;
+
+        const rules: string[] = [
+            `.${this.scopeClass}::cue { ${declarations.join('; ')}; }`,
+        ];
+
+        if (style.horizontalOffsetPercent !== 0) {
+            rules.push(
+                `.${this.scopeClass}::cue-region { transform: translateX(${style.horizontalOffsetPercent}%); }`
+            );
+        }
+
+        this.styleElement.textContent = rules.join('\n');
     }
+}
+
+function buildOutlineShadow(px: number, color: string): string {
+    const shadows: string[] = [];
+    const radiusSq = px * px + px;
+
+    for (let x = -px; x <= px; x++) {
+        for (let y = -px; y <= px; y++) {
+            if (x === 0 && y === 0) {
+                continue;
+            }
+            if (x * x + y * y <= radiusSq) {
+                shadows.push(`${x}px ${y}px 0 ${color}`);
+            }
+        }
+    }
+
+    return shadows.length > 0 ? shadows.join(', ') : `0 0 0 ${color}`;
 }

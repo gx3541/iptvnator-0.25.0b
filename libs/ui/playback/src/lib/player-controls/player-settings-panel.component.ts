@@ -26,6 +26,10 @@ import {
 import {
     SUBTITLE_COLOR_PRESETS,
     SUBTITLE_DELAY_STEP_SECONDS,
+    SUBTITLE_HORIZONTAL_ALIGN_PRESETS,
+    SUBTITLE_HORIZONTAL_OFFSET_MAX,
+    SUBTITLE_HORIZONTAL_OFFSET_MIN,
+    SUBTITLE_OUTLINE_WIDTH_PRESETS,
     SUBTITLE_SIZE_PRESETS,
     subtitleDelayLabel,
 } from './subtitle-style';
@@ -87,6 +91,10 @@ export class PlayerSettingsPanelComponent implements OnDestroy {
     readonly subtitleColorPresets = SUBTITLE_COLOR_PRESETS;
     readonly subtitleDelayStep = SUBTITLE_DELAY_STEP_SECONDS;
     readonly subtitleDelayLabel = subtitleDelayLabel;
+	readonly subtitleOutlineWidthPresets = SUBTITLE_OUTLINE_WIDTH_PRESETS;
+    readonly subtitleHorizontalAlignPresets = SUBTITLE_HORIZONTAL_ALIGN_PRESETS;
+    readonly subtitleHorizontalOffsetMin = SUBTITLE_HORIZONTAL_OFFSET_MIN;
+    readonly subtitleHorizontalOffsetMax = SUBTITLE_HORIZONTAL_OFFSET_MAX;
 
     /** The control that opened the panel, and whether the keyboard did. */
     private readonly opener = document.activeElement;
