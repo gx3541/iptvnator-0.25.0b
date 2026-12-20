@@ -34,7 +34,7 @@ jobs:
       - name: Build frontend and backend
         shell: pwsh
         run: |
-          pnpm nx run web:build:production --output-style=stream
+          pnpm nx run web:build:production --output-style=stream --parallel=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run build:backend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
