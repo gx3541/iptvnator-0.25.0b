@@ -289,37 +289,24 @@
                         class="player-settings__subheading"
                         [id]="headingId('subtitle-outline')"
                     >
-                        Outline (1px - 2px)
+                        Outline ({{ state().subtitleStyle.outlineWidth }}px)
                     </h4>
-                    <div
-                        class="player-settings__seg"
-                        appSettingsRadioGroup
-                        [attr.aria-labelledby]="headingId('subtitle-outline')"
-                    >
-                        @for (
-                            preset of subtitleOutlineWidthPresets;
-                            track preset.value
-                        ) {
-                            <button
-                                type="button"
-                                class="player-settings__seg-item"
-                                [appSettingsRadio]="
-                                    preset.value ===
-                                    state().subtitleStyle.outlineWidth
-                                "
-                                [class.player-settings__seg-item--selected]="
-                                    preset.value ===
-                                    state().subtitleStyle.outlineWidth
-                                "
-                                (click)="
-                                    subtitleSettings().setOutlineWidth(
-                                        preset.value
-                                    )
-                                "
-                            >
-                                {{ preset.label }}
-                            </button>
-                        }
+                    <div class="player-settings__slider-row">
+                        <input
+                            type="range"
+                            [min]="subtitleOutlineMin"
+                            [max]="subtitleOutlineMax"
+                            [step]="subtitleOutlineStep"
+                            [value]="state().subtitleStyle.outlineWidth"
+                            [attr.aria-labelledby]="
+                                headingId('subtitle-outline')
+                            "
+                            (input)="
+                                subtitleSettings().setOutlineWidth(
+                                    +$any($event.target).value
+                                )
+                            "
+                        />
                     </div>
                     <h4
                         class="player-settings__subheading"

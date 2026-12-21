@@ -12,8 +12,9 @@ let nextStyleScopeId = 0;
 /**
  * Applies the shared subtitle style to a web engine's native cue rendering
  * through a scoped `::cue` rule and WebKit display container overrides, while
- * keeping the cue background transparent, adding a black outline (1-2px in
- * 0.1px steps), supporting horizontal alignment, and applying vertical offset.
+ * keeping the cue background transparent, adding a black outline (1.5-2.5px in
+ * 0.1px steps, default 2px), supporting horizontal alignment, and applying
+ * vertical offset (default -20%).
  *
  * The style is read from and persisted to the shared localStorage preference,
  * so it survives sessions and is shared with the Embedded MPV engine.

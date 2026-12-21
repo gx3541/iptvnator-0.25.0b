@@ -29,7 +29,9 @@ import {
     SUBTITLE_HORIZONTAL_ALIGN_PRESETS,
     SUBTITLE_HORIZONTAL_OFFSET_MAX,
     SUBTITLE_HORIZONTAL_OFFSET_MIN,
-    SUBTITLE_OUTLINE_WIDTH_PRESETS,
+    SUBTITLE_OUTLINE_MAX_PX,
+    SUBTITLE_OUTLINE_MIN_PX,
+    SUBTITLE_OUTLINE_STEP_PX,
     SUBTITLE_SIZE_PRESETS,
     subtitleDelayLabel,
 } from './subtitle-style';
@@ -92,7 +94,9 @@ export class PlayerSettingsPanelComponent implements OnDestroy {
     readonly subtitleColorPresets = SUBTITLE_COLOR_PRESETS;
     readonly subtitleDelayStep = SUBTITLE_DELAY_STEP_SECONDS;
     readonly subtitleDelayLabel = subtitleDelayLabel;
-    readonly subtitleOutlineWidthPresets = SUBTITLE_OUTLINE_WIDTH_PRESETS;
+    readonly subtitleOutlineMin = SUBTITLE_OUTLINE_MIN_PX;
+    readonly subtitleOutlineMax = SUBTITLE_OUTLINE_MAX_PX;
+    readonly subtitleOutlineStep = SUBTITLE_OUTLINE_STEP_PX;
     readonly subtitleHorizontalAlignPresets = SUBTITLE_HORIZONTAL_ALIGN_PRESETS;
     // Bridge to horizontalOffsetPercent constants until the schema exposes verticalOffsetPercent.
     readonly subtitleVerticalOffsetMin = SUBTITLE_HORIZONTAL_OFFSET_MIN;

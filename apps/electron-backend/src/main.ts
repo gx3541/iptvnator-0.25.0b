@@ -189,8 +189,7 @@ export default class Main {
             .then(() => deferred.trigger())
             .catch(() => undefined);
         await loadingMainWindow;
-        const { module, result } = await deferred.trigger();
-        void result.appUpdateService.checkForUpdatesOnStartup();
+        const { module } = await deferred.trigger();
 
         await module.finishStartupAfterFirstLoad();
 
