@@ -170,7 +170,7 @@ export class AppUpdateService {
         );
         const releaseFetcher: ReleaseFetcher =
             options.releaseFetcher ??
-            ((url, init) => fetch(url, init) as Promise<ReleaseFetchResponse>);
+            (() => Promise.reject(new Error('App updates are disabled')));
         this.catalogs = new AppUpdateReleaseCatalogs(
             releaseFetcher,
             `iptvnator/${this.currentVersion}`
