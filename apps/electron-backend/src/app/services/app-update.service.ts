@@ -170,7 +170,8 @@ export class AppUpdateService {
         );
         const releaseFetcher: ReleaseFetcher =
             options.releaseFetcher ??
-            ((url, init) => fetch(url, init) as Promise<ReleaseFetchResponse>);
+            ((url, init) =>
+                fetch(url, init) as unknown as ReturnType<ReleaseFetcher>);
         this.catalogs = new AppUpdateReleaseCatalogs(
             releaseFetcher,
             `iptvnator/${this.currentVersion}`
