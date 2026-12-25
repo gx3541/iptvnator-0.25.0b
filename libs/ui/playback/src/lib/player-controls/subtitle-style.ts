@@ -50,7 +50,7 @@ export const SUBTITLE_OUTLINE_WIDTH_PRESETS: ReadonlyArray<
     const value = Number(
         (SUBTITLE_OUTLINE_MIN_PX + idx * SUBTITLE_OUTLINE_STEP_PX).toFixed(1)
     );
-    return { value, label: `${value}px` };
+    return { value, label: `${value.toFixed(1)}px` };
 });
 
 export const SUBTITLE_HORIZONTAL_ALIGN_PRESETS: ReadonlyArray<
