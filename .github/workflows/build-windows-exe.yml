@@ -44,7 +44,7 @@ jobs:
       - name: Package Windows x64 app
         shell: pwsh
         run: |
-          pnpm run make:app -- --x64
+          pnpm run make:app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows EXE artifact
