@@ -5,12 +5,13 @@ import { By } from '@angular/platform-browser';
 import { TranslateModule } from '@ngx-translate/core';
 import { DataService } from '@iptvnator/services';
 import { Channel } from '@iptvnator/shared/interfaces';
-import {
+import Hls, {
     ErrorDetails,
     ErrorTypes,
     type ErrorData,
     type ManifestParsedData,
 } from 'hls.js';
+import mpegts from 'mpegts.js';
 import {
     PlayerControlsComponent,
     WEB_PLAYER_SHARED_CONTROLS,
@@ -18,6 +19,24 @@ import {
 } from '../player-controls';
 import { SeriesPlaybackNavigationControlsComponent } from '../portal-inline-player/series-playback-navigation-controls.component';
 import { HtmlVideoPlayerComponent } from './html-video-player.component';
+
+type HtmlVideoPlayerTestHandle = {
+    handleHlsManifestParsed: (url: string, data: ManifestParsedData) => void;
+    handleHlsError: (
+        channelName: string,
+        url: string,
+        data: ErrorData
+    ) => void;
+    playbackEnded: {
+        subscribe: (fn: () => void) => { unsubscribe: () => void };
+    };
+    previousEpisodeRequested: {
+        subscribe: (fn: () => void) => { unsubscribe: () => void };
+    };
+    nextEpisodeRequested: {
+        subscribe: (fn: () => void) => { unsubscribe: () => void };
+    };
+};
 
 describe('HtmlVideoPlayerComponent', () => {
     let component: HtmlVideoPlayerComponent;
@@ -234,6 +253,60 @@ describe('HtmlVideoPlayerComponent', () => {
         );
     });
 
+    it('routes dynamic PHP redirect streams to HLS.js instead of native video', () => {
+        const hlsHandlers = new Map<string, (...args: unknown[]) => void>();
+        const hlsInstance = {
+            levels: [],
+            on: jest.fn(
+                (event: string, cb: (...args: unknown[]) => void) => {
+                    hlsHandlers.set(event, cb);
+                }
+            ),
+            attachMedia: jest.fn(),
+            loadSource: jest.fn(),
+            destroy: jest.fn(),
+        };
+        const HlsCtor = jest.fn(
+            () => hlsInstance
+        ) as unknown as typeof Hls & {
+            isSupported: jest.Mock;
+        };
+        HlsCtor.isSupported = jest.fn(() => true);
+        (
+            HlsCtor as unknown as {
+                Events: typeof Hls.Events;
+            }
+        ).Events = Hls.Events;
+
+        const isSupportedSpy = jest
+            .spyOn(Hls, 'isSupported')
+            .mockReturnValue(true);
+        const nativeLoadSpy = jest
+            .spyOn(component.videoPlayer.nativeElement, 'load')
+            .mockImplementation(() => undefined);
+        const playSpy = jest
+            .spyOn(component.videoPlayer.nativeElement, 'play')
+            .mockResolvedValue(undefined);
+
+        // Verify the dynamic PHP URL does not fall back to native <source>
+        // elements when Hls.isSupported() is true.
+        const url =
+            'http://43.164.132.11/kakaotv/get_channel.php?channel=kbs2';
+        component.playChannel({
+            ...TEST_CHANNEL,
+            name: 'KBS2',
+            url,
+        });
+
+        expect(isSupportedSpy).toHaveBeenCalled();
+        expect(
+            component.videoPlayer.nativeElement.querySelectorAll('source')
+        ).toHaveLength(0);
+        expect(nativeLoadSpy).not.toHaveBeenCalled();
+        expect(playSpy).toHaveBeenCalled();
+        expect(hlsHandlers).toBeDefined();
+    });
+
     it('emits a playback issue when the native video element reports an unsupported source', () => {
         const issues: unknown[] = [];
         component.channel = TEST_CHANNEL;
@@ -271,14 +344,7 @@ describe('HtmlVideoPlayerComponent', () => {
         component.playbackIssue.subscribe((issue) => issues.push(issue));
 
         try {
-            (
-                component as unknown as {
-                    handleHlsManifestParsed: (
-                        url: string,
-                        data: ManifestParsedData
-                    ) => void;
-                }
-            ).handleHlsManifestParsed(
+            (component as unknown as HtmlVideoPlayerTestHandle).handleHlsManifestParsed(
                 'https://example.com/live/playlist.m3u8',
                 {
                     levels: [{ audioCodec: 'ac-3', videoCodec: 'avc1.64001f' }],
@@ -314,12 +380,7 @@ describe('HtmlVideoPlayerComponent', () => {
         try {
             expect(() =>
                 (
-                    component as unknown as {
-                        handleHlsManifestParsed: (
-                            url: string,
-                            data: ManifestParsedData
-                        ) => void;
-                    }
+                    component as unknown as HtmlVideoPlayerTestHandle
                 ).handleHlsManifestParsed(
                     'https://example.com/live/playlist.m3u8',
                     {
@@ -344,16 +405,16 @@ describe('HtmlVideoPlayerComponent', () => {
             if (issue) issues.push(issue);
         });
 
-        (
-            component as unknown as {
-                handleHlsError: (url: string, data: ErrorData) => void;
+        (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
+            TEST_CHANNEL.name,
+            'https://example.com/live/playlist.m3u8',
+            {
+                type: ErrorTypes.NETWORK_ERROR,
+                details: ErrorDetails.FRAG_LOAD_ERROR,
+                fatal: false,
+                error: new Error('segment retry'),
             }
-        ).handleHlsError('https://example.com/live/playlist.m3u8', {
-            type: ErrorTypes.NETWORK_ERROR,
-            details: ErrorDetails.FRAG_LOAD_ERROR,
-            fatal: false,
-            error: new Error('segment retry'),
-        });
+        );
 
         expect(issues).toEqual([]);
     });
@@ -373,24 +434,24 @@ describe('HtmlVideoPlayerComponent', () => {
             value: secret,
         });
 
-        (
-            component as unknown as {
-                handleHlsError: (url: string, data: ErrorData) => void;
+        (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
+            TEST_CHANNEL.name,
+            'https://example.com/live/playlist.m3u8',
+            {
+                type: ErrorTypes.NETWORK_ERROR,
+                details: ErrorDetails.MANIFEST_LOAD_ERROR,
+                fatal: true,
+                error: new Error(`provider message ${secret}`),
+                reason: `provider reason ${secret}`,
+                response: {
+                    code: 404,
+                    url: `https://provider.example/error?token=${secret}`,
+                    text: secret,
+                    data: { body: secret },
+                },
+                networkDetails,
             }
-        ).handleHlsError('https://example.com/live/playlist.m3u8', {
-            type: ErrorTypes.NETWORK_ERROR,
-            details: ErrorDetails.MANIFEST_LOAD_ERROR,
-            fatal: true,
-            error: new Error(`provider message ${secret}`),
-            reason: `provider reason ${secret}`,
-            response: {
-                code: 404,
-                url: `https://provider.example/error?token=${secret}`,
-                text: secret,
-                data: { body: secret },
-            },
-            networkDetails,
-        });
+        );
 
         expect(issues[0]).toEqual(
             expect.objectContaining({
@@ -409,15 +470,62 @@ describe('HtmlVideoPlayerComponent', () => {
         expect(JSON.stringify(issues[0].hls)).not.toContain(secret);
     });
 
+    it('retries once with mpegts.js when HLS fails fatally on a dynamic PHP redirect before levels load', () => {
+        const mockPlayer = {
+            attachMediaElement: jest.fn(),
+            on: jest.fn(),
+            load: jest.fn(),
+            pause: jest.fn(),
+            unload: jest.fn(),
+            detachMediaElement: jest.fn(),
+            destroy: jest.fn(),
+        };
+        const mpegtsSupportedSpy = jest
+            .spyOn(mpegts, 'isSupported')
+            .mockReturnValue(true);
+        const createPlayerSpy = jest
+            .spyOn(mpegts, 'createPlayer')
+            .mockReturnValue(mockPlayer as unknown as mpegts.Player);
+        jest.spyOn(
+            component.videoPlayer.nativeElement,
+            'play'
+        ).mockResolvedValue(undefined);
+
+        const url =
+            'http://43.164.132.11/kakaotv/get_channel.php?channel=kbs2';
+        const fatalError: ErrorData = {
+            type: ErrorTypes.NETWORK_ERROR,
+            details: ErrorDetails.MANIFEST_LOAD_ERROR,
+            fatal: true,
+            error: new Error('manifest parse error'),
+        };
+
+        (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
+            'KBS2',
+            url,
+            fatalError
+        );
+        (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
+            'KBS2',
+            url,
+            fatalError
+        );
+
+        expect(mpegtsSupportedSpy).toHaveBeenCalled();
+        expect(createPlayerSpy).toHaveBeenCalledTimes(1);
+        expect(createPlayerSpy).toHaveBeenCalledWith({
+            type: 'mpegts',
+            isLive: true,
+            url,
+        });
+        expect(mockPlayer.load).toHaveBeenCalledTimes(1);
+    });
+
     it('emits playbackEnded exactly once for a native ended event and not during reload or destroy', () => {
         const events: string[] = [];
-        (
-            component as unknown as {
-                playbackEnded: {
-                    subscribe: (fn: () => void) => { unsubscribe: () => void };
-                };
-            }
-        ).playbackEnded.subscribe(() => events.push('ended'));
+        (component as unknown as HtmlVideoPlayerTestHandle).playbackEnded.subscribe(
+            () => events.push('ended')
+        );
         jest.spyOn(
             component.videoPlayer.nativeElement,
             'load'
@@ -458,21 +566,10 @@ describe('HtmlVideoPlayerComponent', () => {
             autoplayEnabled: true,
         });
         (
-            component as unknown as {
-                previousEpisodeRequested: {
-                    subscribe: (fn: () => void) => { unsubscribe: () => void };
-                };
-                nextEpisodeRequested: {
-                    subscribe: (fn: () => void) => { unsubscribe: () => void };
-                };
-            }
+            component as unknown as HtmlVideoPlayerTestHandle
         ).previousEpisodeRequested.subscribe(() => events.push('previous'));
         (
-            component as unknown as {
-                nextEpisodeRequested: {
-                    subscribe: (fn: () => void) => { unsubscribe: () => void };
-                };
-            }
+            component as unknown as HtmlVideoPlayerTestHandle
         ).nextEpisodeRequested.subscribe(() => events.push('next'));
 
         fixture.detectChanges();

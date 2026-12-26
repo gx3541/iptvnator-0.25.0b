@@ -59,6 +59,7 @@ import {
 import type { PlayerTimeUpdate } from '../playback-history/player-time-update';
 
 const debugHtmlPlayer = createDevLogger('HtmlVideoPlayer');
+const DYNAMIC_PHP_STREAM_PATTERN = /\.php(?:[?#]|$)/i;
 
 /**
  * This component contains the implementation of HTML5 based video player
@@ -127,6 +128,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
     private captionTracks: WebVideoSourceTracks | null = null;
     private videoSession: HtmlVideoElementSession | null = null;
     private legacyShortcuts: LegacyPlayerShortcuts | null = null;
+    private dynamicPhpFallbackAttemptedUrl: string | null = null;
 
     ngOnInit() {
         if (this.sharedControls) {
@@ -210,7 +212,9 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
         if (channel.url) {
             this.playbackIssue.emit(null);
             const url = channel.url + (channel.epgParams ?? '');
+            this.dynamicPhpFallbackAttemptedUrl = null;
             const sourceKind = resolvePlaybackUrlSourceKind(channel.url);
+            const isDynamicPhpRedirect = this.isDynamicPhpStreamUrl(url);
 
             // The scoped Electron header override is owned by
             // WebPlayerViewComponent, which configures the full header set
@@ -236,48 +240,21 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
                     this.handlePlayOperation();
                 }
             } else if (
+                !isDynamicPhpRedirect &&
                 sourceKind === PlaybackSourceKind.MpegTs &&
                 mpegts.isSupported()
             ) {
-                debugHtmlPlayer(
-                    'Using mpegts.js for TS stream:',
-                    channel.name,
-                    url
-                );
-                this.mpegtsPlayer = mpegts.createPlayer({
-                    type: 'mpegts',
-                    isLive: this.isLive(),
-                    url: url,
-                });
-                this.mpegtsPlayer.attachMediaElement(
-                    this.videoPlayer.nativeElement
-                );
-                this.bindControlsSource({ kind: 'mpegts' });
-                const engine = this.mpegtsPlayer;
-                this.mpegtsPlayer.on(
-                    mpegts.Events.ERROR,
-                    (type: string, details: string, info: unknown): void => {
-                        if (this.mpegtsPlayer !== engine) return;
-                        emitMpegTsPlaybackError(
-                            url,
-                            { type, details, info },
-                            (issue) => this.playbackIssue.emit(issue),
-                            engine.mediaInfo
-                        );
-                    }
-                );
-                this.mpegtsPlayer.load();
-                this.handlePlayOperation();
+                this.startMpegtsPlayback(channel.name, url);
             } else if (
-                sourceKind !== PlaybackSourceKind.Native &&
+                (sourceKind !== PlaybackSourceKind.Native ||
+                    isDynamicPhpRedirect) &&
                 Hls &&
                 Hls.isSupported()
             ) {
-                // HLS manifests, plus raw MPEG-TS when mpegts.js is
-                // unavailable (the historical engine order). Native
-                // containers never reach hls.js: fed an .mkv it raised a
-                // manifest error over media the browser plays by itself.
-                debugHtmlPlayer('Starting HLS playback');
+                // HLS manifests, plus dynamic PHP proxy endpoints that may
+                // 302-redirect with an inaccurate application/json header
+                // before serving live.m3u8.
+                debugHtmlPlayer('Starting HLS playback:', channel.name, url);
                 const hls = new Hls(hlsWorkerConfig());
                 this.hls = hls;
                 hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
@@ -286,7 +263,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
                 });
                 hls.on(Hls.Events.ERROR, (_, data) => {
                     if (this.hls !== hls) return;
-                    this.handleHlsError(url, data);
+                    this.handleHlsError(channel.name, url, data);
                 });
                 hls.attachMedia(this.videoPlayer.nativeElement);
                 this.bindControlsSource({ kind: 'hls', hls });
@@ -304,6 +281,37 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
                 this.handlePlayOperation();
             }
         }
+    }
+
+    private isDynamicPhpStreamUrl(url: string): boolean {
+        return DYNAMIC_PHP_STREAM_PATTERN.test(url);
+    }
+
+    private startMpegtsPlayback(channelName: string, url: string): void {
+        debugHtmlPlayer('Using mpegts.js for TS stream:', channelName, url);
+        clearNativeVideoSources(this.videoPlayer.nativeElement);
+        this.mpegtsPlayer = mpegts.createPlayer({
+            type: 'mpegts',
+            isLive: this.isLive(),
+            url,
+        });
+        this.mpegtsPlayer.attachMediaElement(this.videoPlayer.nativeElement);
+        this.bindControlsSource({ kind: 'mpegts' });
+        const engine = this.mpegtsPlayer;
+        this.mpegtsPlayer.on(
+            mpegts.Events.ERROR,
+            (type: string, details: string, info: unknown): void => {
+                if (this.mpegtsPlayer !== engine) return;
+                emitMpegTsPlaybackError(
+                    url,
+                    { type, details, info },
+                    (issue) => this.playbackIssue.emit(issue),
+                    engine.mediaInfo
+                );
+            }
+        );
+        this.mpegtsPlayer.load();
+        this.handlePlayOperation();
     }
 
     private bindControlsSource(source: HtmlVideoControlsSource): void {
@@ -362,12 +370,37 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
         );
     }
 
-    private handleHlsError(url: string, data: ErrorData): void {
+    private handleHlsError(
+        channelName: string,
+        url: string,
+        data: ErrorData
+    ): void {
+        const levels = this.hls?.levels ?? [];
+        const canFallbackToMpegts =
+            data.fatal &&
+            levels.length === 0 &&
+            this.isDynamicPhpStreamUrl(url) &&
+            this.dynamicPhpFallbackAttemptedUrl !== url &&
+            mpegts.isSupported();
+
+        if (canFallbackToMpegts) {
+            this.dynamicPhpFallbackAttemptedUrl = url;
+            debugHtmlPlayer(
+                'HLS failed on dynamic PHP redirect, retrying with mpegts.js:',
+                url,
+                data
+            );
+            this.destroyHls();
+            this.clearControlsSource();
+            this.startMpegtsPlayback(channelName, url);
+            return;
+        }
+
         emitFatalHlsPlaybackError(
             url,
             data,
             (issue) => this.playbackIssue.emit(issue),
-            this.hls?.levels ?? []
+            levels
         );
     }
 
