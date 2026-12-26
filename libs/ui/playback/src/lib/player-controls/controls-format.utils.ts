@@ -1,7 +1,35 @@
 import { positiveOrNull } from './positive-number.util';
 
-export function formatTime(value: number | null | undefined): string {
-    const safeValue = Math.max(0, Math.floor(value ?? 0));
+/** 24 hours; DASH live PTS/epoch offsets often exceed this when unshifted. */
+export const MAX_PLAYBACK_TIME_SECONDS = 86_400;
+
+export interface FormatTimeOptions {
+    isLive?: boolean;
+    maxSeconds?: number;
+    liveLabel?: string;
+}
+
+export function formatTime(
+    value: number | null | undefined,
+    options?: FormatTimeOptions
+): string {
+    const liveLabel = options?.liveLabel ?? '直播';
+    const maxSeconds = options?.maxSeconds ?? MAX_PLAYBACK_TIME_SECONDS;
+
+    if (options?.isLive) {
+        return liveLabel;
+    }
+
+    if (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > maxSeconds
+    ) {
+        return options?.liveLabel !== undefined ? liveLabel : UNKNOWN_TIME_TEXT;
+    }
+
+    const safeValue = Math.floor(value);
     const hours = Math.floor(safeValue / 3600);
     const minutes = Math.floor((safeValue % 3600) / 60);
     const seconds = safeValue % 60;
@@ -43,6 +71,9 @@ export function formatRemainingTime(
         0,
         durationSeconds - Math.max(0, positionSeconds)
     );
+    if (remaining > MAX_PLAYBACK_TIME_SECONDS) {
+        return null;
+    }
     return `−${formatTime(Math.ceil(remaining))}`;
 }
 

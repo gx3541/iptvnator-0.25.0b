@@ -81,6 +81,8 @@ export interface ControlsTimelineLabelDeps {
     duration: Signal<number>;
     /** Whether the timeline accepts interaction at all. */
     interactive: Signal<boolean>;
+    /** Optional live flag when `seekRange` is unavailable on DASH streams. */
+    isLive?: Signal<boolean>;
     /** Drawn segments, for the title in the label; none means time only. */
     segments?: Signal<readonly TimelineSegmentView[]>;
     /** The slider value: the scrub preview, else the playback position. */
@@ -152,7 +154,10 @@ export class ControlsTimelineLabel {
         if (seconds === null || this.percent() === null) {
             return null;
         }
-        return { title: this.segmentTitle(), time: formatTime(seconds) };
+        return {
+            title: this.segmentTitle(),
+            time: formatTime(seconds, { isLive: this.deps.isLive?.() }),
+        };
     });
 
     /** Bound to `pointermove` on the bar element itself (`currentTarget`). */
