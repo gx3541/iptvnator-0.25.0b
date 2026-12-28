@@ -96,7 +96,10 @@ let headerInterceptorAttached = false;
 
 function attachAuthHeaderInterceptor(targetSession: Electron.Session): void {
     const filter = {
-        urls: ['*://*.example.com/*'],
+        urls: [
+            '*://lpnba.akamaized.net/*',
+            '*://*.akamaized.net/*',
+        ],
     };
 
     targetSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
@@ -113,15 +116,6 @@ function attachAuthHeaderInterceptor(targetSession: Electron.Session): void {
         if (mkSignature) {
             headers['x-mk-signature'] = mkSignature;
         }
-
-        console.log('[onBeforeSendHeaders]', details.method, details.url, {
-            hasAuth: Boolean(
-                headers['AuthorizationToken'] || headers['authorizationtoken']
-            ),
-            hasSig: Boolean(
-                headers['x-mk-signature'] || headers['X-Mk-Signature']
-            ),
-        });
 
         callback({ requestHeaders: headers });
     });
