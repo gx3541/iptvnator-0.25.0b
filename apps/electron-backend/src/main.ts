@@ -1,279 +1,566 @@
-import { installApplicationMenu } from './app/services/application-menu';
-// Select persistence before eager imports (notably electron-conf) cache userData.
-import './app/services/electron-profile-bootstrap';
-import { app, BrowserWindow, ipcMain } from 'electron';
-import App from './app/app';
-import PlaylistOpenEvents from './app/events/playlist-open.events';
-import SquirrelEvents from './app/events/squirrel.events';
+import { app, BrowserWindow, Menu, screen, session, shell } from 'electron';
+import {
+    ElectronBridgeWindowState,
+    MACOS_TRAFFIC_LIGHTS_POSITION,
+    WINDOW_STATE_CHANGED,
+} from '@iptvnator/shared/interfaces';
+import { join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { rendererAppName, rendererAppPort } from './constants';
 import {
     isPerformanceCaptureEnabled,
+    isRendererConsoleTraceEnabled,
     isSqlStatementCountEnabled,
-    isStartupTraceEnabled,
+    isWindowTraceEnabled,
     performanceCounters,
+    trace,
     traceStartupPhase,
-} from './app/services/debug-trace';
-import { registerPerformanceCountersHandler } from './app/services/performance-counters';
-import { countMainProcessSqlStatements } from './app/services/main-sql-statement-count';
-import { readCompileCacheOutcome } from './app/services/compile-cache';
-import { applyElectronNetworkDefaults } from './app/util/network-defaults';
-import { registerStaticHeaderShims } from './app/services/request-header-overrides.service';
-import WindowEvents from './app/events/window.events';
-import { bootstrapWindowCloseGuard } from './app/services/window-close-guard.service';
-import { environment } from './environments/environment';
+} from './services/debug-trace';
 import {
-    createDeferredBootstrap,
-    type DeferredBootstrap,
-} from './app/startup/deferred-bootstrap';
-import type {
-    DeferredEventsHandles,
-    DeferredEventsModule,
-} from './app/startup/deferred-events';
+    MAIN_WINDOW_BACKGROUND_COLOR,
+    showMainWindowWhenLoaded,
+} from './services/main-window-first-show';
+import { attachMainWindowPerformanceCounters } from './services/performance-counters';
 import {
-    isFrameCopyRuntimeUsable,
-    shouldPromotePersistedFrameCopyOptIn,
-} from './app/services/embedded-mpv-frame-copy-platform.util';
-import { isEmbeddedMpvFeatureEnabled } from './app/services/embedded-mpv-runtime-policy.util';
-import { runEmbeddedMpvRuntimeDiagnosticOrContinue } from './app/services/embedded-mpv-runtime-diagnostic';
-import { acquireSingleInstanceLock } from './app/services/single-instance';
-import {
-    createPlaylistOpenRequest,
-    extractPlaylistOpenRequestsFromArgv,
-    playlistOpenRequests,
-} from './app/services/playlist-open-request';
-import {
-    EMBEDDED_MPV_FRAME_COPY,
-    HOSTED_SERVER_ENABLED,
+    STARTUP_WINDOW_MODE,
     store,
-} from './app/services/store.service';
+    WINDOW_BOUNDS,
+} from './services/store.service';
+import { isFrameCopyRuntimeUsable } from './services/embedded-mpv-frame-copy-platform.util';
 import {
-    registerHostedServerEvents,
-    restoreHostedServer,
-    stopHostedServerOnQuit,
-} from './app/services/hosted-server.service';
+    attachZoomLevelPersistence,
+    persistZoomLevel,
+} from './services/window-zoom-level';
+import {
+    attachRendererReloadFallback,
+    resolveRoutedRendererUrl,
+    restoreRendererRoute,
+} from './services/renderer-reload-fallback';
+import { isEmbeddedMpvFeatureEnabled } from './services/embedded-mpv-runtime-policy.util';
+import {
+    FULLSCREEN_LAUNCH_SWITCH,
+    resolveStartupWindowMode,
+} from './services/startup-window-mode';
+import {
+    requestFullScreen,
+    trackNativeFullScreen,
+} from './services/native-fullscreen-transitions';
+import { attachWindowBackGestures } from './services/window-back-gestures';
 
-app.setName('iptvnator');
+const externalBrowserProtocols = new Set(['http:', 'https:']);
+const trustedDevRendererHosts = new Set([
+    'localhost',
+    '127.0.0.1',
+    '[::1]',
+    '::1',
+]);
 
-traceStartupPhase('compile-cache', () => readCompileCacheOutcome());
-// Before anything can open the shared database connection.
-countMainProcessSqlStatements(
-    performanceCounters,
-    isSqlStatementCountEnabled()
-);
-
-// Before the first portal, playlist or update request leaves this process.
-applyElectronNetworkDefaults((line) => {
-    if (isStartupTraceEnabled()) {
-        console.log(`[IPTVnator Trace][startup] ${line}`);
-    }
-});
-
-// Packaged Linux launchers force X11 via the .desktop entry
-// (electron-builder `executableArgs`), but direct binary/AppImage launches
-// from a terminal bypass that entry. Embedded MPV supports X11/XWayland
-// only, and its support probe requires the ozone switch to be present, so
-// mirror the launcher behavior here. Explicit user intent wins: both an
-// --ozone-platform switch and the ELECTRON_OZONE_PLATFORM_HINT env var
-// suppress the fallback.
-if (
-    process.platform === 'linux' &&
-    !app.commandLine.hasSwitch('ozone-platform') &&
-    !process.env.ELECTRON_OZONE_PLATFORM_HINT
-) {
-    app.commandLine.appendSwitch('ozone-platform', 'x11');
-}
-
-// The frame-copy embedded MPV engine must be decided before the main window
-// exists: it relaxes the window sandbox for the preload frame pump, and
-// webPreferences are fixed at window creation. The Settings toggle persists
-// to the main-process config store; an explicitly set env var (including
-// '0') always wins so dev/CI behavior stays scriptable.
-if (
-    isEmbeddedMpvFeatureEnabled() &&
-    shouldPromotePersistedFrameCopyOptIn(
-        store.get(EMBEDDED_MPV_FRAME_COPY, false),
-        process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY,
-        isFrameCopyRuntimeUsable
-    )
-) {
-    process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY = '1';
-}
-
-/** Set once bootstrapAppEvents() arms the deferred group; read at quit. */
-let deferredEvents: DeferredBootstrap<
-    DeferredEventsModule,
-    DeferredEventsHandles
-> | null = null;
-
-export default class Main {
-    static initialize() {
-        if (SquirrelEvents.handleEvents()) {
-            // squirrel event handled (except first run event) and app will exit in 1000ms, so don't do anything else
-            app.quit();
-        }
-    }
-
-    static bootstrapApp() {
-        traceStartupPhase('bootstrap-app');
-        App.main(app, BrowserWindow);
-    }
-
-    /**
-     * Everything the renderer may call before its first paint registers
-     * here, synchronously, before the window loads. The rest lives in
-     * app/startup/deferred-events.ts and is loaded inside the window's
-     * `did-start-loading` listener (see deferred-bootstrap.ts for why that
-     * still guarantees the handlers exist before any renderer invoke).
-     */
-    static async bootstrapAppEvents() {
-        traceStartupPhase('bootstrap-events:start');
-        // Only with IPTVNATOR_PERF_CAPTURE=1; the preload never exposes it.
-        registerPerformanceCountersHandler(
-            ipcMain,
-            performanceCounters,
-            isPerformanceCaptureEnabled()
-        );
-
-        const windowCloseGuard = bootstrapWindowCloseGuard((listener) =>
-            App.onMainWindowCreated(listener)
-        );
-        App.onMainWindowCreated(installApplicationMenu);
-        registerStaticHeaderShims();
-        WindowEvents.bootstrapWindowEvents();
-        PlaylistOpenEvents.bootstrapPlaylistOpenEvents();
-        registerHostedServerEvents(() => App.mainWindow);
-        if (store.get(HOSTED_SERVER_ENABLED, false)) await restoreHostedServer();
-
-        const deferred = createDeferredBootstrap<
-            DeferredEventsModule,
-            DeferredEventsHandles
-        >({
-            load: () =>
-                import(
-                    /* webpackChunkName: "deferred-events" */ './app/startup/deferred-events.js'
-                ),
-            run: (module) =>
-                module.bootstrapDeferredEvents({
-                    appVersion: environment.version,
-                    windowCloseGuard,
-                }),
-            onTrigger: (source) => {
-                traceStartupPhase('deferred-events:start', () => ({
-                    source,
-                }));
-            },
-            onDone: (durationMs) => {
-                traceStartupPhase('deferred-events:done', () => ({
-                    durationMs,
-                }));
-            },
-            // The window is open by now; without this a missing chunk would
-            // only show up as an unhandled rejection with no context.
-            onError: (error) => {
-                console.error(
-                    'Deferred main-process startup failed; portal, EPG, database and download handlers are unavailable:',
-                    error
-                );
-                traceStartupPhase('deferred-events:failed', () => error);
-            },
-        });
-        deferredEvents = deferred;
-        deferred.armOn(App.mainWindow?.webContents);
-
-        // Load the renderer only after the pre-paint handlers are registered.
-        // The deferred group registers as soon as the navigation starts; the
-        // fallback below covers a load that never gets that far. Its errors
-        // surface through the awaited trigger(), so they are swallowed here.
-        const loadingMainWindow = App.loadMainWindow();
-        void loadingMainWindow
-            .catch(() => undefined)
-            .then(() => deferred.trigger())
-            .catch(() => undefined);
-        await loadingMainWindow;
-        const { module } = await deferred.trigger();
-
-        await module.finishStartupAfterFirstLoad();
-
-        traceStartupPhase('bootstrap-events:done');
-
-        // Hydrate process.env.PATH from the user's login shell now — after
-        // the window has loaded and IPC handlers are live. The shell runs
-        // asynchronously, so the main thread keeps serving the renderer
-        // while it starts (about 1-2 s with a typical zsh profile). Worst
-        // case: the user clicks an external player before it completes;
-        // the spawn would still find MPV/VLC at any of the well-known paths
-        // checked by getDefault*Path before falling back to bare-name PATH
-        // lookup.
-        module.scheduleDeferredFixPath();
+function parseUrl(url: string): URL | null {
+    try {
+        return new URL(url);
+    } catch {
+        return null;
     }
 }
 
-runEmbeddedMpvRuntimeDiagnosticOrContinue(process.argv, () => {
-    // macOS never puts the opened file in argv — Launch Services delivers it
-    // through `open-file`, which can fire before `whenReady`. Registering the
-    // listener here (and calling preventDefault, or Electron logs a warning
-    // and treats the event as unhandled) is the only way to catch a launch by
-    // double-clicking a playlist in Finder.
-    app.on('open-file', (event, filePath) => {
-        event.preventDefault();
-        playlistOpenRequests.enqueue(createPlaylistOpenRequest(filePath));
-    });
+function getPackagedRendererIndexPath(): string {
+    return resolve(__dirname, '..', rendererAppName, 'index.html');
+}
 
-    // Windows/Linux file associations and plain `iptvnator playlist.m3u`
-    // launches arrive as arguments instead — one per file, since selecting
-    // several playlists at once is a single launch. The renderer drains the
-    // queue once it is ready.
-    playlistOpenRequests.enqueueAll(
-        extractPlaylistOpenRequestsFromArgv(process.argv)
+function getFilePathFromUrl(url: URL): string | null {
+    try {
+        return fileURLToPath(url);
+    } catch {
+        return null;
+    }
+}
+
+export function isExternalBrowserUrl(url: string): boolean {
+    const parsedUrl = parseUrl(url);
+    return Boolean(
+        parsedUrl && externalBrowserProtocols.has(parsedUrl.protocol)
     );
+}
 
-    // handle setup events as quickly as possible
-    Main.initialize();
+export function isTrustedRendererNavigationUrl(
+    url: string,
+    isDevelopmentMode: boolean,
+    packagedRendererIndexPath = getPackagedRendererIndexPath()
+): boolean {
+    const parsedUrl = parseUrl(url);
 
-    // A second instance sharing this userData directory cannot take the
-    // Chromium storage lock, so its renderer silently loses every settings
-    // write. Focus the window that already owns the profile instead — or
-    // re-create it, since on macOS the process outlives its last window.
-    if (
-        !acquireSingleInstanceLock(
-            app,
-            () => App.mainWindow,
-            () => App.ensureMainWindow(),
-            {
-                // A second launch is also how the OS says "open this playlist
-                // in the app you already have running". Its argv is the only
-                // carrier for that, and it is relative to *its* cwd.
-                onSecondInstance: (argv, workingDirectory) => {
-                    playlistOpenRequests.enqueueAll(
-                        extractPlaylistOpenRequestsFromArgv(
-                            argv,
-                            workingDirectory
-                        )
-                    );
-                },
-            }
-        )
-    ) {
+    if (!parsedUrl) {
+        return false;
+    }
+
+    if (parsedUrl.protocol === 'file:') {
+        const filePath = getFilePathFromUrl(parsedUrl);
+
+        if (isDevelopmentMode || !filePath) {
+            return false;
+        }
+
+        return resolve(filePath) === resolve(packagedRendererIndexPath);
+    }
+
+    if (!isDevelopmentMode) {
+        return false;
+    }
+
+    return (
+        parsedUrl.protocol === 'http:' &&
+        trustedDevRendererHosts.has(parsedUrl.hostname) &&
+        parsedUrl.port === String(rendererAppPort)
+    );
+}
+
+export function getMainWindowWebPreferences(): Electron.BrowserWindowConstructorOptions['webPreferences'] {
+    const frameCopyExperiment =
+        isEmbeddedMpvFeatureEnabled() &&
+        ['1', 'true', 'yes', 'on'].includes(
+            (process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY ?? '')
+                .trim()
+                .toLowerCase()
+        ) && isFrameCopyRuntimeUsable();
+    return {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: !frameCopyExperiment,
+        webSecurity: true,
+        backgroundThrottling: true,
+        preload: join(__dirname, 'main.preload.js'),
+    };
+}
+
+export async function clearElectronServiceWorkerStorage(
+    electronSession: Pick<Electron.Session, 'clearStorageData'> = session.defaultSession
+): Promise<void> {
+    try {
+        await electronSession.clearStorageData({
+            storages: ['serviceworkers', 'cachestorage'],
+        });
+
+        traceStartupPhase('electron-service-worker-storage:cleared');
+    } catch (error) {
+        console.warn('Failed to clear Electron service worker storage:', error);
+
+        traceStartupPhase(
+            'electron-service-worker-storage:clear-failed',
+            () => error
+        );
+    }
+}
+
+function attachWindowTrace(mainWindow: Electron.BrowserWindow): void {
+    if (!isWindowTraceEnabled()) {
         return;
     }
 
-    // bootstrap app
-    Main.bootstrapApp();
+    const webContents = mainWindow.webContents;
 
-    // Bootstrap app events after Electron app is ready
-    app.whenReady().then(async () => {
-        traceStartupPhase('app.whenReady');
-        await Main.bootstrapAppEvents();
+    trace('window', 'created', { id: mainWindow.id });
+
+    mainWindow.on('unresponsive', () => {
+        trace('window', 'unresponsive', {
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
+    });
+    mainWindow.on('responsive', () => {
+        trace('window', 'responsive', {
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
     });
 
-    // 'will-quit', not 'before-quit': the unsaved-settings close guard can
-    // cancel a quit mid-flight by preventing the window close, and
-    // 'before-quit' has already fired by then — tearing sessions and the DB
-    // worker down there would leave a cancelled quit with the app open but
-    // playback and database work destroyed. 'will-quit' only fires once
-    // every window close was allowed through.
-    app.on('will-quit', () => {
-        // Nothing to tear down when the deferred group never loaded.
-        stopHostedServerOnQuit();
-        deferredEvents?.module?.shutdownDeferredServices();
+    webContents.on('did-start-loading', () => {
+        trace('window', 'did-start-loading', {
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
     });
-});
+    webContents.on('dom-ready', () => {
+        trace('window', 'dom-ready', {
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
+    });
+    webContents.on('did-finish-load', () => {
+        trace('window', 'did-finish-load', {
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
+    });
+    webContents.on(
+        'did-fail-load',
+        (_event, errorCode, errorDescription, validatedURL) => {
+            trace('window', 'did-fail-load', {
+                errorCode,
+                errorDescription,
+                id: mainWindow.id,
+                validatedURL,
+            });
+        }
+    );
+    webContents.on('did-navigate', (_event, url) => {
+        trace('window', 'did-navigate', {
+            id: mainWindow.id,
+            url,
+        });
+    });
+    webContents.on('render-process-gone', (_event, details) => {
+        trace('window', 'render-process-gone', {
+            details,
+            id: mainWindow.id,
+            url: webContents.getURL(),
+        });
+    });
+
+    if (isRendererConsoleTraceEnabled()) {
+        webContents.on(
+            'console-message',
+            (_event, level, message, line, sourceId) => {
+                trace('renderer-console', 'message', {
+                    level,
+                    line,
+                    message,
+                    sourceId,
+                });
+            }
+        );
+    }
+}
+
+export default class App {
+    static mainWindow: Electron.BrowserWindow | null = null;
+    private static readonly mainWindowListeners: Array<
+        (mainWindow: Electron.BrowserWindow) => void
+    > = [];
+    static application: Electron.App;
+    static BrowserWindow;
+    private static loadedMainWindow: Electron.BrowserWindow | null = null;
+    private static mainWindowLoadPromise: Promise<void> | null = null;
+    private static launchFullscreenSwitchConsumed = false;
+    private static rendererLoadingEnabled = false;
+
+    private static shouldOpenDevTools() {
+        return process.env.ELECTRON_OPEN_DEVTOOLS === '1';
+    }
+
+    public static isDevelopmentMode() {
+        if ('ELECTRON_IS_DEV' in process.env) {
+            return parseInt(process.env.ELECTRON_IS_DEV, 10) === 1;
+        }
+        return !app.isPackaged;
+    }
+
+    private static onWindowAllClosed() {
+        if (process.platform !== 'darwin') {
+            App.application.quit();
+        }
+    }
+
+    private static startMainWindowLoad(): void {
+        void App.loadMainWindow().catch((error) => {
+            console.error('Failed to load main window:', error);
+        });
+    }
+
+    private static onReady() {
+        if (rendererAppName) {
+            App.initMainWindow();
+            if (App.rendererLoadingEnabled) {
+                App.startMainWindowLoad();
+            }
+        }
+    }
+
+    static onMainWindowCreated(
+        listener: (mainWindow: Electron.BrowserWindow) => void
+    ): void {
+        App.mainWindowListeners.push(listener);
+
+        if (App.mainWindow && !App.mainWindow.isDestroyed()) {
+            listener(App.mainWindow);
+        }
+    }
+
+    private static notifyMainWindowCreated(
+        mainWindow: Electron.BrowserWindow
+    ): void {
+        for (const listener of App.mainWindowListeners) {
+            listener(mainWindow);
+        }
+    }
+
+    static ensureMainWindow() {
+        if (App.mainWindow === null) {
+            App.onReady();
+        }
+        if (App.rendererLoadingEnabled) {
+            App.startMainWindowLoad();
+        }
+    }
+
+    private static onActivate() {
+        App.ensureMainWindow();
+    }
+
+    private static handleRendererNavigation(
+        event: Electron.Event,
+        url: string
+    ): void {
+        if (isTrustedRendererNavigationUrl(url, App.isDevelopmentMode())) {
+            return;
+        }
+
+        event.preventDefault();
+
+        if (!App.isDevelopmentMode() && App.mainWindow) {
+            const rendererIndexPath = getPackagedRendererIndexPath();
+            const route = resolveRoutedRendererUrl(url, rendererIndexPath);
+
+            if (route !== null) {
+                restoreRendererRoute(App.mainWindow, rendererIndexPath, route);
+                return;
+            }
+        }
+
+        if (isExternalBrowserUrl(url)) {
+            shell.openExternal(url);
+        }
+    }
+
+    private static getPlatformTitleBarOptions(): Electron.BrowserWindowConstructorOptions {
+        if (process.platform === 'darwin') {
+            return {
+                titleBarStyle: 'hidden',
+                titleBarOverlay: true,
+                trafficLightPosition: { ...MACOS_TRAFFIC_LIGHTS_POSITION },
+            };
+        }
+
+        return { titleBarStyle: 'hidden' };
+    }
+
+    private static attachWindowStateEvents(win: Electron.BrowserWindow): void {
+        if (process.platform === 'darwin') {
+            return;
+        }
+
+        const state: ElectronBridgeWindowState = {
+            isMaximized: win.isMaximized(),
+            isFullScreen: win.isFullScreen(),
+        };
+
+        const fullscreen = { native: state.isFullScreen, html: false };
+
+        const push = (patch: Partial<ElectronBridgeWindowState>) => {
+            Object.assign(state, patch);
+
+            if (win.isDestroyed()) {
+                return;
+            }
+
+            win.webContents.send(WINDOW_STATE_CHANGED, { ...state });
+        };
+        const pushFullScreen = () =>
+            push({ isFullScreen: fullscreen.native || fullscreen.html });
+
+        win.on('maximize', () => push({ isMaximized: true }));
+        win.on('unmaximize', () => push({ isMaximized: false }));
+        win.on('enter-full-screen', () => {
+            fullscreen.native = true;
+            pushFullScreen();
+        });
+        win.on('leave-full-screen', () => {
+            fullscreen.native = false;
+            pushFullScreen();
+        });
+        win.on('enter-html-full-screen', () => {
+            fullscreen.html = true;
+            pushFullScreen();
+        });
+        win.on('leave-html-full-screen', () => {
+            fullscreen.html = false;
+            pushFullScreen();
+        });
+    }
+
+    private static persistWindowState(win: Electron.BrowserWindow): void {
+        store.set(WINDOW_BOUNDS, win.getNormalBounds());
+        persistZoomLevel(win);
+    }
+
+    private static initMainWindow() {
+        const workAreaSize = screen.getPrimaryDisplay().workAreaSize;
+        const width = Math.min(1280, workAreaSize.width || 1280);
+        const height = Math.min(720, workAreaSize.height || 720);
+
+        const savedWindowBounds = store.get(WINDOW_BOUNDS);
+        const startupWindowMode = resolveStartupWindowMode({
+            cliHasFullscreenSwitch:
+                !App.launchFullscreenSwitchConsumed &&
+                app.commandLine.hasSwitch(FULLSCREEN_LAUNCH_SWITCH),
+            storedMode: store.get(STARTUP_WINDOW_MODE),
+        });
+        App.launchFullscreenSwitchConsumed = true;
+
+        App.mainWindow = new BrowserWindow({
+            title: 'IPTVnator',
+            width: width,
+            height: height,
+            show: false,
+            backgroundColor: MAIN_WINDOW_BACKGROUND_COLOR,
+            webPreferences: getMainWindowWebPreferences(),
+            ...savedWindowBounds,
+            ...(startupWindowMode === 'fullscreen' ? { fullscreen: true } : {}),
+            minHeight: 600,
+            minWidth: 900,
+            ...App.getPlatformTitleBarOptions(),
+        });
+        App.mainWindow.setMenu(null);
+        attachMainWindowPerformanceCounters(
+            App.mainWindow,
+            performanceCounters,
+            {
+                capture: isPerformanceCaptureEnabled(),
+                sqlStatements: isSqlStatementCountEnabled(),
+            }
+        );
+        attachWindowTrace(App.mainWindow);
+        App.attachWindowStateEvents(App.mainWindow);
+        attachWindowBackGestures(App.mainWindow);
+        trackNativeFullScreen(App.mainWindow);
+        App.notifyMainWindowCreated(App.mainWindow);
+        if (!savedWindowBounds) {
+            App.mainWindow.center();
+        }
+
+        const mainWindow = App.mainWindow;
+        showMainWindowWhenLoaded(mainWindow, () => {
+            if (startupWindowMode === 'maximized') {
+                mainWindow.maximize();
+            }
+            mainWindow.show();
+            if (
+                startupWindowMode === 'fullscreen' &&
+                !mainWindow.isFullScreen()
+            ) {
+                requestFullScreen(mainWindow, true);
+            }
+        });
+
+        App.mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+            if (isExternalBrowserUrl(url)) {
+                shell.openExternal(url);
+            }
+            return { action: 'deny' };
+        });
+
+        App.mainWindow.webContents.on(
+            'will-navigate',
+            App.handleRendererNavigation
+        );
+        App.mainWindow.webContents.on(
+            'will-redirect',
+            App.handleRendererNavigation
+        );
+
+        attachZoomLevelPersistence(App.mainWindow);
+        attachRendererReloadFallback(
+            App.mainWindow,
+            getPackagedRendererIndexPath()
+        );
+
+        App.mainWindow.on('closed', () => {
+            App.mainWindow = null;
+            App.loadedMainWindow = null;
+            App.mainWindowLoadPromise = null;
+        });
+
+        App.mainWindow.on('close', () => {
+            if (App.mainWindow) {
+                App.persistWindowState(App.mainWindow);
+            }
+        });
+
+        App.mainWindow.webContents.on('context-menu', (event, params) => {
+            const { isEditable, editFlags } = params;
+
+            if (isEditable && editFlags.canPaste) {
+                const menu = Menu.buildFromTemplate([
+                    { label: 'Cut', role: 'cut', enabled: editFlags.canCut },
+                    { label: 'Copy', role: 'copy', enabled: editFlags.canCopy },
+                    { label: 'Paste', role: 'paste', enabled: editFlags.canPaste },
+                    { type: 'separator' },
+                    {
+                        label: 'Select All',
+                        role: 'selectAll',
+                        enabled: editFlags.canSelectAll,
+                    },
+                ]);
+
+                menu.popup();
+            }
+        });
+    }
+
+    private static async loadMainWindowContent(
+        mainWindow: Electron.BrowserWindow
+    ): Promise<void> {
+        if (App.isDevelopmentMode()) {
+            const loadPromise = mainWindow.loadURL(
+                `http://localhost:${rendererAppPort}`
+            );
+            if (App.shouldOpenDevTools()) {
+                mainWindow.webContents.openDevTools();
+            }
+            await loadPromise;
+        } else {
+            await clearElectronServiceWorkerStorage();
+            await mainWindow.loadFile(getPackagedRendererIndexPath());
+        }
+    }
+
+    static async loadMainWindow(): Promise<void> {
+        App.rendererLoadingEnabled = true;
+
+        if (!rendererAppName || !App.mainWindow) {
+            return;
+        }
+
+        if (App.loadedMainWindow === App.mainWindow) {
+            return;
+        }
+
+        if (!App.mainWindowLoadPromise) {
+            const mainWindow = App.mainWindow;
+            App.mainWindowLoadPromise = App.loadMainWindowContent(mainWindow)
+                .then(() => {
+                    App.loadedMainWindow = mainWindow;
+                })
+                .finally(() => {
+                    App.mainWindowLoadPromise = null;
+                });
+        }
+
+        await App.mainWindowLoadPromise;
+    }
+
+    static main(app: Electron.App, browserWindow: typeof BrowserWindow) {
+        App.BrowserWindow = browserWindow;
+        App.application = app;
+
+        App.application.on('window-all-closed', App.onWindowAllClosed);
+        if (App.application.isReady()) {
+            App.onReady();
+        } else {
+            App.application.on('ready', App.onReady);
+        }
+        App.application.on('activate', App.onActivate);
+        App.application.on('before-quit', () => {
+            if (App.mainWindow) App.persistWindowState(App.mainWindow);
+        });
+    }
+}
