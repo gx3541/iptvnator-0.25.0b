@@ -61,6 +61,33 @@ import type { PlayerTimeUpdate } from '../playback-history/player-time-update';
 const debugHtmlPlayer = createDevLogger('HtmlVideoPlayer');
 const DYNAMIC_PHP_STREAM_PATTERN = /\.php(?:[?#]|$)/i;
 
+type ChannelDrmLike = {
+    supported?: boolean;
+    clearKeys?: Record<string, string> | null;
+    licenseUrl?: string | null;
+    serverUrl?: string | null;
+    laUrl?: string | null;
+    keySystem?: string | null;
+};
+
+function hasExplicitHlsDrm(channel: Channel): boolean {
+    const drm = (channel as Channel & { drm?: ChannelDrmLike | null }).drm;
+    if (!drm || typeof drm !== 'object') {
+        return false;
+    }
+
+    const hasClearKeys =
+        Boolean(drm.clearKeys) &&
+        Object.keys(drm.clearKeys as Record<string, string>).length > 0;
+    const hasLicenseEndpoint = [drm.licenseUrl, drm.serverUrl, drm.laUrl].some(
+        (value) => typeof value === 'string' && value.trim().length > 0
+    );
+    const hasKeySystem =
+        typeof drm.keySystem === 'string' && drm.keySystem.trim().length > 0;
+
+    return hasClearKeys || hasLicenseEndpoint || hasKeySystem;
+}
+
 /**
  * This component contains the implementation of HTML5 based video player
  */
@@ -215,6 +242,10 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
             this.dynamicPhpFallbackAttemptedUrl = null;
             const sourceKind = resolvePlaybackUrlSourceKind(channel.url);
             const isDynamicPhpRedirect = this.isDynamicPhpStreamUrl(url);
+            const hasDrm = hasExplicitHlsDrm(channel);
+            const useShaka =
+                sourceKind === PlaybackSourceKind.Dash ||
+                (sourceKind === PlaybackSourceKind.Hls && hasDrm);
 
             // The scoped Electron header override is owned by
             // WebPlayerViewComponent, which configures the full header set
@@ -222,16 +253,21 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
             // receives the channel. Re-issuing the three-header call here
             // would overwrite that richer override.
 
-            if (sourceKind === PlaybackSourceKind.Dash) {
+            if (useShaka) {
                 debugHtmlPlayer(
-                    'Using Shaka Player for DASH stream:',
+                    'Using Shaka Player for DRM/DASH stream:',
                     channel.name,
                     url
                 );
+                const drm = (channel as Channel & { drm?: ChannelDrmLike }).drm;
                 const session = this.getShakaSession();
                 this.bindControlsSource({ kind: 'shaka', session });
-                session.start(this.videoPlayer.nativeElement, url, channel.drm);
-                if (channel.drm && !channel.drm.supported) {
+                session.start(
+                    this.videoPlayer.nativeElement,
+                    url,
+                    drm as never
+                );
+                if (drm && drm.supported === false) {
                     // No source is loaded for unsupported DRM; reset the
                     // element so the previous stream cannot resume playing
                     // underneath the diagnostic banner.
@@ -263,7 +299,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
                 });
                 hls.on(Hls.Events.ERROR, (_, data) => {
                     if (this.hls !== hls) return;
-                    this.handleHlsError(channel.name, url, data);
+                    this.handleHlsError(channel, url, data);
                 });
                 hls.attachMedia(this.videoPlayer.nativeElement);
                 this.bindControlsSource({ kind: 'hls', hls });
@@ -371,7 +407,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private handleHlsError(
-        channelName: string,
+        channel: Channel,
         url: string,
         data: ErrorData
     ): void {
@@ -379,6 +415,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
         const canFallbackToMpegts =
             data.fatal &&
             levels.length === 0 &&
+            !hasExplicitHlsDrm(channel) &&
             this.isDynamicPhpStreamUrl(url) &&
             this.dynamicPhpFallbackAttemptedUrl !== url &&
             mpegts.isSupported();
@@ -392,7 +429,7 @@ export class HtmlVideoPlayerComponent implements OnInit, OnChanges, OnDestroy {
             );
             this.destroyHls();
             this.clearControlsSource();
-            this.startMpegtsPlayback(channelName, url);
+            this.startMpegtsPlayback(channel.name, url);
             return;
         }
 

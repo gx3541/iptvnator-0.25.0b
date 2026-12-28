@@ -18,15 +18,12 @@ import {
     WebVideoControlsAdapter,
 } from '../player-controls';
 import { SeriesPlaybackNavigationControlsComponent } from '../portal-inline-player/series-playback-navigation-controls.component';
+import { ShakaVideoSession } from '../shaka-engine/shaka-video-session';
 import { HtmlVideoPlayerComponent } from './html-video-player.component';
 
 type HtmlVideoPlayerTestHandle = {
     handleHlsManifestParsed: (url: string, data: ManifestParsedData) => void;
-    handleHlsError: (
-        channelName: string,
-        url: string,
-        data: ErrorData
-    ) => void;
+    handleHlsError: (channel: Channel, url: string, data: ErrorData) => void;
     playbackEnded: {
         subscribe: (fn: () => void) => { unsubscribe: () => void };
     };
@@ -253,6 +250,65 @@ describe('HtmlVideoPlayerComponent', () => {
         );
     });
 
+    it('routes HLS streams with explicit ClearKey DRM to ShakaVideoSession', () => {
+        const startSpy = jest
+            .spyOn(ShakaVideoSession.prototype, 'start')
+            .mockImplementation(() => undefined);
+        const isSupportedSpy = jest
+            .spyOn(Hls, 'isSupported')
+            .mockReturnValue(true);
+        const playSpy = jest
+            .spyOn(component.videoPlayer.nativeElement, 'play')
+            .mockResolvedValue(undefined);
+
+        const drm = {
+            supported: true,
+            clearKeys: {
+                '3dd6492912e97aee725136b6513ad71f':
+                    '60ac2623993324c9ad4bcc11294272c4',
+            },
+        };
+        const url =
+            'https://lpnba.akamaized.net/vod-pz/q/hls-wvpr/NBA_g0022600446okc1000458houV/index.m3u8';
+
+        component.playChannel({
+            ...TEST_CHANNEL,
+            name: 'OKC @ HOU',
+            url,
+            drm,
+        } as Channel);
+
+        expect(startSpy).toHaveBeenCalledWith(
+            component.videoPlayer.nativeElement,
+            url,
+            drm
+        );
+        expect(isSupportedSpy).not.toHaveBeenCalled();
+        expect(playSpy).toHaveBeenCalled();
+    });
+
+    it('keeps HLS streams without DRM on HLS.js instead of ShakaVideoSession', () => {
+        const startSpy = jest
+            .spyOn(ShakaVideoSession.prototype, 'start')
+            .mockImplementation(() => undefined);
+        const isSupportedSpy = jest
+            .spyOn(Hls, 'isSupported')
+            .mockReturnValue(true);
+        jest.spyOn(
+            component.videoPlayer.nativeElement,
+            'play'
+        ).mockResolvedValue(undefined);
+
+        component.playChannel({
+            ...TEST_CHANNEL,
+            name: 'Plain HLS',
+            url: 'https://example.com/live/playlist.m3u8',
+        });
+
+        expect(startSpy).not.toHaveBeenCalled();
+        expect(isSupportedSpy).toHaveBeenCalled();
+    });
+
     it('routes dynamic PHP redirect streams to HLS.js instead of native video', () => {
         const hlsHandlers = new Map<string, (...args: unknown[]) => void>();
         const hlsInstance = {
@@ -344,7 +400,9 @@ describe('HtmlVideoPlayerComponent', () => {
         component.playbackIssue.subscribe((issue) => issues.push(issue));
 
         try {
-            (component as unknown as HtmlVideoPlayerTestHandle).handleHlsManifestParsed(
+            (
+                component as unknown as HtmlVideoPlayerTestHandle
+            ).handleHlsManifestParsed(
                 'https://example.com/live/playlist.m3u8',
                 {
                     levels: [{ audioCodec: 'ac-3', videoCodec: 'avc1.64001f' }],
@@ -406,7 +464,7 @@ describe('HtmlVideoPlayerComponent', () => {
         });
 
         (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
-            TEST_CHANNEL.name,
+            TEST_CHANNEL,
             'https://example.com/live/playlist.m3u8',
             {
                 type: ErrorTypes.NETWORK_ERROR,
@@ -435,7 +493,7 @@ describe('HtmlVideoPlayerComponent', () => {
         });
 
         (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
-            TEST_CHANNEL.name,
+            TEST_CHANNEL,
             'https://example.com/live/playlist.m3u8',
             {
                 type: ErrorTypes.NETWORK_ERROR,
@@ -493,6 +551,11 @@ describe('HtmlVideoPlayerComponent', () => {
 
         const url =
             'http://43.164.132.11/kakaotv/get_channel.php?channel=kbs2';
+        const kbs2Channel: Channel = {
+            ...TEST_CHANNEL,
+            name: 'KBS2',
+            url,
+        };
         const fatalError: ErrorData = {
             type: ErrorTypes.NETWORK_ERROR,
             details: ErrorDetails.MANIFEST_LOAD_ERROR,
@@ -501,12 +564,12 @@ describe('HtmlVideoPlayerComponent', () => {
         };
 
         (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
-            'KBS2',
+            kbs2Channel,
             url,
             fatalError
         );
         (component as unknown as HtmlVideoPlayerTestHandle).handleHlsError(
-            'KBS2',
+            kbs2Channel,
             url,
             fatalError
         );
@@ -523,9 +586,9 @@ describe('HtmlVideoPlayerComponent', () => {
 
     it('emits playbackEnded exactly once for a native ended event and not during reload or destroy', () => {
         const events: string[] = [];
-        (component as unknown as HtmlVideoPlayerTestHandle).playbackEnded.subscribe(
-            () => events.push('ended')
-        );
+        (
+            component as unknown as HtmlVideoPlayerTestHandle
+        ).playbackEnded.subscribe(() => events.push('ended'));
         jest.spyOn(
             component.videoPlayer.nativeElement,
             'load'
