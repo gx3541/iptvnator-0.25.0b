@@ -6,7 +6,6 @@ import {
 } from '@iptvnator/shared/interfaces';
 import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
-import { rendererAppName, rendererAppPort } from './constants';
 import {
     isPerformanceCaptureEnabled,
     isRendererConsoleTraceEnabled,
@@ -20,13 +19,11 @@ import {
     MAIN_WINDOW_BACKGROUND_COLOR,
     showMainWindowWhenLoaded,
 } from './services/main-window-first-show';
-import { attachMainWindowPerformanceCounters } from './services/performance-counters';
 import {
     STARTUP_WINDOW_MODE,
     store,
     WINDOW_BOUNDS,
 } from './services/store.service';
-import { isFrameCopyRuntimeUsable } from './services/embedded-mpv-frame-copy-platform.util';
 import {
     attachZoomLevelPersistence,
     persistZoomLevel,
@@ -36,7 +33,6 @@ import {
     resolveRoutedRendererUrl,
     restoreRendererRoute,
 } from './services/renderer-reload-fallback';
-import { isEmbeddedMpvFeatureEnabled } from './services/embedded-mpv-runtime-policy.util';
 import {
     FULLSCREEN_LAUNCH_SWITCH,
     resolveStartupWindowMode,
@@ -45,7 +41,6 @@ import {
     requestFullScreen,
     trackNativeFullScreen,
 } from './services/native-fullscreen-transitions';
-import { attachWindowBackGestures } from './services/window-back-gestures';
 
 const externalBrowserProtocols = new Set(['http:', 'https:']);
 const trustedDevRendererHosts = new Set([
