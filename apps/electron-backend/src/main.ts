@@ -95,8 +95,8 @@ let deferredEvents: DeferredBootstrap<
 let headerInterceptorAttached = false;
 
 function attachAuthHeaderInterceptor(targetSession: Electron.Session): void {
-    const filter: Electron.URLFilter = {
-        urls: ['*://*.example.com/*'], // 改成實際目標網域
+    const filter = {
+        urls: ['*://*.example.com/*'],
     };
 
     targetSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
