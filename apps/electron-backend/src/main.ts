@@ -1,561 +1,262 @@
-import { app, BrowserWindow, Menu, screen, session, shell } from 'electron';
-import {
-    ElectronBridgeWindowState,
-    MACOS_TRAFFIC_LIGHTS_POSITION,
-    WINDOW_STATE_CHANGED,
-} from '@iptvnator/shared/interfaces';
-import { join, resolve } from 'path';
-import { fileURLToPath } from 'url';
+import { installApplicationMenu } from './app/services/application-menu';
+// Select persistence before eager imports (notably electron-conf) cache userData.
+import './app/services/electron-profile-bootstrap';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
+import App from './app/app';
+import PlaylistOpenEvents from './app/events/playlist-open.events';
+import SquirrelEvents from './app/events/squirrel.events';
 import {
     isPerformanceCaptureEnabled,
-    isRendererConsoleTraceEnabled,
     isSqlStatementCountEnabled,
-    isWindowTraceEnabled,
+    isStartupTraceEnabled,
     performanceCounters,
-    trace,
     traceStartupPhase,
-} from './services/debug-trace';
+} from './app/services/debug-trace';
+import { registerPerformanceCountersHandler } from './app/services/performance-counters';
+import { countMainProcessSqlStatements } from './app/services/main-sql-statement-count';
+import { readCompileCacheOutcome } from './app/services/compile-cache';
+import { applyElectronNetworkDefaults } from './app/util/network-defaults';
+import { registerStaticHeaderShims } from './app/services/request-header-overrides.service';
+import WindowEvents from './app/events/window.events';
+import { bootstrapWindowCloseGuard } from './app/services/window-close-guard.service';
+import { environment } from './environments/environment';
 import {
-    MAIN_WINDOW_BACKGROUND_COLOR,
-    showMainWindowWhenLoaded,
-} from './services/main-window-first-show';
+    createDeferredBootstrap,
+    type DeferredBootstrap,
+} from './app/startup/deferred-bootstrap';
+import type {
+    DeferredEventsHandles,
+    DeferredEventsModule,
+} from './app/startup/deferred-events';
 import {
-    STARTUP_WINDOW_MODE,
+    isFrameCopyRuntimeUsable,
+    shouldPromotePersistedFrameCopyOptIn,
+} from './app/services/embedded-mpv-frame-copy-platform.util';
+import { isEmbeddedMpvFeatureEnabled } from './app/services/embedded-mpv-runtime-policy.util';
+import { runEmbeddedMpvRuntimeDiagnosticOrContinue } from './app/services/embedded-mpv-runtime-diagnostic';
+import { acquireSingleInstanceLock } from './app/services/single-instance';
+import {
+    createPlaylistOpenRequest,
+    extractPlaylistOpenRequestsFromArgv,
+    playlistOpenRequests,
+} from './app/services/playlist-open-request';
+import {
+    EMBEDDED_MPV_FRAME_COPY,
+    HOSTED_SERVER_ENABLED,
     store,
-    WINDOW_BOUNDS,
-} from './services/store.service';
+} from './app/services/store.service';
 import {
-    attachZoomLevelPersistence,
-    persistZoomLevel,
-} from './services/window-zoom-level';
-import {
-    attachRendererReloadFallback,
-    resolveRoutedRendererUrl,
-    restoreRendererRoute,
-} from './services/renderer-reload-fallback';
-import {
-    FULLSCREEN_LAUNCH_SWITCH,
-    resolveStartupWindowMode,
-} from './services/startup-window-mode';
-import {
-    requestFullScreen,
-    trackNativeFullScreen,
-} from './services/native-fullscreen-transitions';
+    registerHostedServerEvents,
+    restoreHostedServer,
+    stopHostedServerOnQuit,
+} from './app/services/hosted-server.service';
 
-const externalBrowserProtocols = new Set(['http:', 'https:']);
-const trustedDevRendererHosts = new Set([
-    'localhost',
-    '127.0.0.1',
-    '[::1]',
-    '::1',
-]);
+app.setName('iptvnator');
 
-function parseUrl(url: string): URL | null {
-    try {
-        return new URL(url);
-    } catch {
-        return null;
+traceStartupPhase('compile-cache', () => readCompileCacheOutcome());
+// Before anything can open the shared database connection.
+countMainProcessSqlStatements(
+    performanceCounters,
+    isSqlStatementCountEnabled()
+);
+
+// Before the first portal, playlist or update request leaves this process.
+applyElectronNetworkDefaults((line) => {
+    if (isStartupTraceEnabled()) {
+        console.log(`[IPTVnator Trace][startup] ${line}`);
     }
+});
+
+if (
+    process.platform === 'linux' &&
+    !app.commandLine.hasSwitch('ozone-platform') &&
+    !process.env.ELECTRON_OZONE_PLATFORM_HINT
+) {
+    app.commandLine.appendSwitch('ozone-platform', 'x11');
 }
 
-function getPackagedRendererIndexPath(): string {
-    return resolve(__dirname, '..', rendererAppName, 'index.html');
+if (
+    isEmbeddedMpvFeatureEnabled() &&
+    shouldPromotePersistedFrameCopyOptIn(
+        store.get(EMBEDDED_MPV_FRAME_COPY, false),
+        process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY,
+        isFrameCopyRuntimeUsable
+    )
+) {
+    process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY = '1';
 }
 
-function getFilePathFromUrl(url: URL): string | null {
-    try {
-        return fileURLToPath(url);
-    } catch {
-        return null;
-    }
-}
+/** Set once bootstrapAppEvents() arms the deferred group; read at quit. */
+let deferredEvents: DeferredBootstrap<
+    DeferredEventsModule,
+    DeferredEventsHandles
+> | null = null;
 
-export function isExternalBrowserUrl(url: string): boolean {
-    const parsedUrl = parseUrl(url);
-    return Boolean(
-        parsedUrl && externalBrowserProtocols.has(parsedUrl.protocol)
-    );
-}
+let headerInterceptorAttached = false;
 
-export function isTrustedRendererNavigationUrl(
-    url: string,
-    isDevelopmentMode: boolean,
-    packagedRendererIndexPath = getPackagedRendererIndexPath()
-): boolean {
-    const parsedUrl = parseUrl(url);
+function attachAuthHeaderInterceptor(targetSession: Electron.Session): void {
+    const filter: Electron.URLFilter = {
+        urls: ['*://*.example.com/*'], // 改成實際目標網域
+    };
 
-    if (!parsedUrl) {
-        return false;
-    }
+    targetSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+        const headers: Record<string, string | string[]> = {
+            ...details.requestHeaders,
+        };
 
-    if (parsedUrl.protocol === 'file:') {
-        const filePath = getFilePathFromUrl(parsedUrl);
+        const authToken = process.env.AUTHORIZATION_TOKEN;
+        const mkSignature = process.env.MK_SIGNATURE;
 
-        if (isDevelopmentMode || !filePath) {
-            return false;
+        if (authToken) {
+            headers['AuthorizationToken'] = authToken;
+        }
+        if (mkSignature) {
+            headers['x-mk-signature'] = mkSignature;
         }
 
-        return resolve(filePath) === resolve(packagedRendererIndexPath);
-    }
-
-    if (!isDevelopmentMode) {
-        return false;
-    }
-
-    return (
-        parsedUrl.protocol === 'http:' &&
-        trustedDevRendererHosts.has(parsedUrl.hostname) &&
-        parsedUrl.port === String(rendererAppPort)
-    );
-}
-
-export function getMainWindowWebPreferences(): Electron.BrowserWindowConstructorOptions['webPreferences'] {
-    const frameCopyExperiment =
-        isEmbeddedMpvFeatureEnabled() &&
-        ['1', 'true', 'yes', 'on'].includes(
-            (process.env.IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY ?? '')
-                .trim()
-                .toLowerCase()
-        ) && isFrameCopyRuntimeUsable();
-    return {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: !frameCopyExperiment,
-        webSecurity: true,
-        backgroundThrottling: true,
-        preload: join(__dirname, 'main.preload.js'),
-    };
-}
-
-export async function clearElectronServiceWorkerStorage(
-    electronSession: Pick<Electron.Session, 'clearStorageData'> = session.defaultSession
-): Promise<void> {
-    try {
-        await electronSession.clearStorageData({
-            storages: ['serviceworkers', 'cachestorage'],
+        console.log('[onBeforeSendHeaders]', details.method, details.url, {
+            hasAuth: Boolean(
+                headers['AuthorizationToken'] || headers['authorizationtoken']
+            ),
+            hasSig: Boolean(
+                headers['x-mk-signature'] || headers['X-Mk-Signature']
+            ),
         });
 
-        traceStartupPhase('electron-service-worker-storage:cleared');
-    } catch (error) {
-        console.warn('Failed to clear Electron service worker storage:', error);
+        callback({ requestHeaders: headers });
+    });
 
-        traceStartupPhase(
-            'electron-service-worker-storage:clear-failed',
-            () => error
+    targetSession.webRequest.onCompleted(filter, (details) => {
+        if (details.statusCode === 400) {
+            console.warn('[400]', details.method, details.url);
+        }
+    });
+}
+
+export default class Main {
+    static initialize() {
+        if (SquirrelEvents.handleEvents()) {
+            app.quit();
+        }
+    }
+
+    static bootstrapApp() {
+        traceStartupPhase('bootstrap-app');
+        App.main(app, BrowserWindow);
+    }
+
+    static async bootstrapAppEvents() {
+        traceStartupPhase('bootstrap-events:start');
+        registerPerformanceCountersHandler(
+            ipcMain,
+            performanceCounters,
+            isPerformanceCaptureEnabled()
         );
+
+        const windowCloseGuard = bootstrapWindowCloseGuard((listener) =>
+            App.onMainWindowCreated(listener)
+        );
+        App.onMainWindowCreated(installApplicationMenu);
+        registerStaticHeaderShims();
+        WindowEvents.bootstrapWindowEvents();
+        PlaylistOpenEvents.bootstrapPlaylistOpenEvents();
+        registerHostedServerEvents(() => App.mainWindow);
+        if (store.get(HOSTED_SERVER_ENABLED, false)) await restoreHostedServer();
+
+        const deferred = createDeferredBootstrap<
+            DeferredEventsModule,
+            DeferredEventsHandles
+        >({
+            load: () =>
+                import(
+                    /* webpackChunkName: "deferred-events" */ './app/startup/deferred-events.js'
+                ),
+            run: (module) =>
+                module.bootstrapDeferredEvents({
+                    appVersion: environment.version,
+                    windowCloseGuard,
+                }),
+            onTrigger: (source) => {
+                traceStartupPhase('deferred-events:start', () => ({
+                    source,
+                }));
+            },
+            onDone: (durationMs) => {
+                traceStartupPhase('deferred-events:done', () => ({
+                    durationMs,
+                }));
+            },
+            onError: (error) => {
+                console.error(
+                    'Deferred main-process startup failed; portal, EPG, database and download handlers are unavailable:',
+                    error
+                );
+                traceStartupPhase('deferred-events:failed', () => error);
+            },
+        });
+        deferredEvents = deferred;
+        deferred.armOn(App.mainWindow?.webContents);
+
+        const loadingMainWindow = App.loadMainWindow();
+        void loadingMainWindow
+            .catch(() => undefined)
+            .then(() => deferred.trigger())
+            .catch(() => undefined);
+        await loadingMainWindow;
+        const { module } = await deferred.trigger();
+
+        await module.finishStartupAfterFirstLoad();
+
+        traceStartupPhase('bootstrap-events:done');
+        module.scheduleDeferredFixPath();
     }
 }
 
-function attachWindowTrace(mainWindow: Electron.BrowserWindow): void {
-    if (!isWindowTraceEnabled()) {
+runEmbeddedMpvRuntimeDiagnosticOrContinue(process.argv, () => {
+    app.on('open-file', (event, filePath) => {
+        event.preventDefault();
+        playlistOpenRequests.enqueue(createPlaylistOpenRequest(filePath));
+    });
+
+    playlistOpenRequests.enqueueAll(
+        extractPlaylistOpenRequestsFromArgv(process.argv)
+    );
+
+    Main.initialize();
+
+    if (
+        !acquireSingleInstanceLock(
+            app,
+            () => App.mainWindow,
+            () => App.ensureMainWindow(),
+            {
+                onSecondInstance: (argv, workingDirectory) => {
+                    playlistOpenRequests.enqueueAll(
+                        extractPlaylistOpenRequestsFromArgv(
+                            argv,
+                            workingDirectory
+                        )
+                    );
+                },
+            }
+        )
+    ) {
         return;
     }
 
-    const webContents = mainWindow.webContents;
+    Main.bootstrapApp();
 
-    trace('window', 'created', { id: mainWindow.id });
-
-    mainWindow.on('unresponsive', () => {
-        trace('window', 'unresponsive', {
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
-    });
-    mainWindow.on('responsive', () => {
-        trace('window', 'responsive', {
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
+    app.whenReady().then(async () => {
+        traceStartupPhase('app.whenReady');
+        if (!headerInterceptorAttached) {
+            headerInterceptorAttached = true;
+            attachAuthHeaderInterceptor(session.defaultSession);
+        }
+        await Main.bootstrapAppEvents();
     });
 
-    webContents.on('did-start-loading', () => {
-        trace('window', 'did-start-loading', {
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
+    app.on('will-quit', () => {
+        stopHostedServerOnQuit();
+        deferredEvents?.module?.shutdownDeferredServices();
     });
-    webContents.on('dom-ready', () => {
-        trace('window', 'dom-ready', {
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
-    });
-    webContents.on('did-finish-load', () => {
-        trace('window', 'did-finish-load', {
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
-    });
-    webContents.on(
-        'did-fail-load',
-        (_event, errorCode, errorDescription, validatedURL) => {
-            trace('window', 'did-fail-load', {
-                errorCode,
-                errorDescription,
-                id: mainWindow.id,
-                validatedURL,
-            });
-        }
-    );
-    webContents.on('did-navigate', (_event, url) => {
-        trace('window', 'did-navigate', {
-            id: mainWindow.id,
-            url,
-        });
-    });
-    webContents.on('render-process-gone', (_event, details) => {
-        trace('window', 'render-process-gone', {
-            details,
-            id: mainWindow.id,
-            url: webContents.getURL(),
-        });
-    });
-
-    if (isRendererConsoleTraceEnabled()) {
-        webContents.on(
-            'console-message',
-            (_event, level, message, line, sourceId) => {
-                trace('renderer-console', 'message', {
-                    level,
-                    line,
-                    message,
-                    sourceId,
-                });
-            }
-        );
-    }
-}
-
-export default class App {
-    static mainWindow: Electron.BrowserWindow | null = null;
-    private static readonly mainWindowListeners: Array<
-        (mainWindow: Electron.BrowserWindow) => void
-    > = [];
-    static application: Electron.App;
-    static BrowserWindow;
-    private static loadedMainWindow: Electron.BrowserWindow | null = null;
-    private static mainWindowLoadPromise: Promise<void> | null = null;
-    private static launchFullscreenSwitchConsumed = false;
-    private static rendererLoadingEnabled = false;
-
-    private static shouldOpenDevTools() {
-        return process.env.ELECTRON_OPEN_DEVTOOLS === '1';
-    }
-
-    public static isDevelopmentMode() {
-        if ('ELECTRON_IS_DEV' in process.env) {
-            return parseInt(process.env.ELECTRON_IS_DEV, 10) === 1;
-        }
-        return !app.isPackaged;
-    }
-
-    private static onWindowAllClosed() {
-        if (process.platform !== 'darwin') {
-            App.application.quit();
-        }
-    }
-
-    private static startMainWindowLoad(): void {
-        void App.loadMainWindow().catch((error) => {
-            console.error('Failed to load main window:', error);
-        });
-    }
-
-    private static onReady() {
-        if (rendererAppName) {
-            App.initMainWindow();
-            if (App.rendererLoadingEnabled) {
-                App.startMainWindowLoad();
-            }
-        }
-    }
-
-    static onMainWindowCreated(
-        listener: (mainWindow: Electron.BrowserWindow) => void
-    ): void {
-        App.mainWindowListeners.push(listener);
-
-        if (App.mainWindow && !App.mainWindow.isDestroyed()) {
-            listener(App.mainWindow);
-        }
-    }
-
-    private static notifyMainWindowCreated(
-        mainWindow: Electron.BrowserWindow
-    ): void {
-        for (const listener of App.mainWindowListeners) {
-            listener(mainWindow);
-        }
-    }
-
-    static ensureMainWindow() {
-        if (App.mainWindow === null) {
-            App.onReady();
-        }
-        if (App.rendererLoadingEnabled) {
-            App.startMainWindowLoad();
-        }
-    }
-
-    private static onActivate() {
-        App.ensureMainWindow();
-    }
-
-    private static handleRendererNavigation(
-        event: Electron.Event,
-        url: string
-    ): void {
-        if (isTrustedRendererNavigationUrl(url, App.isDevelopmentMode())) {
-            return;
-        }
-
-        event.preventDefault();
-
-        if (!App.isDevelopmentMode() && App.mainWindow) {
-            const rendererIndexPath = getPackagedRendererIndexPath();
-            const route = resolveRoutedRendererUrl(url, rendererIndexPath);
-
-            if (route !== null) {
-                restoreRendererRoute(App.mainWindow, rendererIndexPath, route);
-                return;
-            }
-        }
-
-        if (isExternalBrowserUrl(url)) {
-            shell.openExternal(url);
-        }
-    }
-
-    private static getPlatformTitleBarOptions(): Electron.BrowserWindowConstructorOptions {
-        if (process.platform === 'darwin') {
-            return {
-                titleBarStyle: 'hidden',
-                titleBarOverlay: true,
-                trafficLightPosition: { ...MACOS_TRAFFIC_LIGHTS_POSITION },
-            };
-        }
-
-        return { titleBarStyle: 'hidden' };
-    }
-
-    private static attachWindowStateEvents(win: Electron.BrowserWindow): void {
-        if (process.platform === 'darwin') {
-            return;
-        }
-
-        const state: ElectronBridgeWindowState = {
-            isMaximized: win.isMaximized(),
-            isFullScreen: win.isFullScreen(),
-        };
-
-        const fullscreen = { native: state.isFullScreen, html: false };
-
-        const push = (patch: Partial<ElectronBridgeWindowState>) => {
-            Object.assign(state, patch);
-
-            if (win.isDestroyed()) {
-                return;
-            }
-
-            win.webContents.send(WINDOW_STATE_CHANGED, { ...state });
-        };
-        const pushFullScreen = () =>
-            push({ isFullScreen: fullscreen.native || fullscreen.html });
-
-        win.on('maximize', () => push({ isMaximized: true }));
-        win.on('unmaximize', () => push({ isMaximized: false }));
-        win.on('enter-full-screen', () => {
-            fullscreen.native = true;
-            pushFullScreen();
-        });
-        win.on('leave-full-screen', () => {
-            fullscreen.native = false;
-            pushFullScreen();
-        });
-        win.on('enter-html-full-screen', () => {
-            fullscreen.html = true;
-            pushFullScreen();
-        });
-        win.on('leave-html-full-screen', () => {
-            fullscreen.html = false;
-            pushFullScreen();
-        });
-    }
-
-    private static persistWindowState(win: Electron.BrowserWindow): void {
-        store.set(WINDOW_BOUNDS, win.getNormalBounds());
-        persistZoomLevel(win);
-    }
-
-    private static initMainWindow() {
-        const workAreaSize = screen.getPrimaryDisplay().workAreaSize;
-        const width = Math.min(1280, workAreaSize.width || 1280);
-        const height = Math.min(720, workAreaSize.height || 720);
-
-        const savedWindowBounds = store.get(WINDOW_BOUNDS);
-        const startupWindowMode = resolveStartupWindowMode({
-            cliHasFullscreenSwitch:
-                !App.launchFullscreenSwitchConsumed &&
-                app.commandLine.hasSwitch(FULLSCREEN_LAUNCH_SWITCH),
-            storedMode: store.get(STARTUP_WINDOW_MODE),
-        });
-        App.launchFullscreenSwitchConsumed = true;
-
-        App.mainWindow = new BrowserWindow({
-            title: 'IPTVnator',
-            width: width,
-            height: height,
-            show: false,
-            backgroundColor: MAIN_WINDOW_BACKGROUND_COLOR,
-            webPreferences: getMainWindowWebPreferences(),
-            ...savedWindowBounds,
-            ...(startupWindowMode === 'fullscreen' ? { fullscreen: true } : {}),
-            minHeight: 600,
-            minWidth: 900,
-            ...App.getPlatformTitleBarOptions(),
-        });
-        App.mainWindow.setMenu(null);
-        attachMainWindowPerformanceCounters(
-            App.mainWindow,
-            performanceCounters,
-            {
-                capture: isPerformanceCaptureEnabled(),
-                sqlStatements: isSqlStatementCountEnabled(),
-            }
-        );
-        attachWindowTrace(App.mainWindow);
-        App.attachWindowStateEvents(App.mainWindow);
-        attachWindowBackGestures(App.mainWindow);
-        trackNativeFullScreen(App.mainWindow);
-        App.notifyMainWindowCreated(App.mainWindow);
-        if (!savedWindowBounds) {
-            App.mainWindow.center();
-        }
-
-        const mainWindow = App.mainWindow;
-        showMainWindowWhenLoaded(mainWindow, () => {
-            if (startupWindowMode === 'maximized') {
-                mainWindow.maximize();
-            }
-            mainWindow.show();
-            if (
-                startupWindowMode === 'fullscreen' &&
-                !mainWindow.isFullScreen()
-            ) {
-                requestFullScreen(mainWindow, true);
-            }
-        });
-
-        App.mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-            if (isExternalBrowserUrl(url)) {
-                shell.openExternal(url);
-            }
-            return { action: 'deny' };
-        });
-
-        App.mainWindow.webContents.on(
-            'will-navigate',
-            App.handleRendererNavigation
-        );
-        App.mainWindow.webContents.on(
-            'will-redirect',
-            App.handleRendererNavigation
-        );
-
-        attachZoomLevelPersistence(App.mainWindow);
-        attachRendererReloadFallback(
-            App.mainWindow,
-            getPackagedRendererIndexPath()
-        );
-
-        App.mainWindow.on('closed', () => {
-            App.mainWindow = null;
-            App.loadedMainWindow = null;
-            App.mainWindowLoadPromise = null;
-        });
-
-        App.mainWindow.on('close', () => {
-            if (App.mainWindow) {
-                App.persistWindowState(App.mainWindow);
-            }
-        });
-
-        App.mainWindow.webContents.on('context-menu', (event, params) => {
-            const { isEditable, editFlags } = params;
-
-            if (isEditable && editFlags.canPaste) {
-                const menu = Menu.buildFromTemplate([
-                    { label: 'Cut', role: 'cut', enabled: editFlags.canCut },
-                    { label: 'Copy', role: 'copy', enabled: editFlags.canCopy },
-                    { label: 'Paste', role: 'paste', enabled: editFlags.canPaste },
-                    { type: 'separator' },
-                    {
-                        label: 'Select All',
-                        role: 'selectAll',
-                        enabled: editFlags.canSelectAll,
-                    },
-                ]);
-
-                menu.popup();
-            }
-        });
-    }
-
-    private static async loadMainWindowContent(
-        mainWindow: Electron.BrowserWindow
-    ): Promise<void> {
-        if (App.isDevelopmentMode()) {
-            const loadPromise = mainWindow.loadURL(
-                `http://localhost:${rendererAppPort}`
-            );
-            if (App.shouldOpenDevTools()) {
-                mainWindow.webContents.openDevTools();
-            }
-            await loadPromise;
-        } else {
-            await clearElectronServiceWorkerStorage();
-            await mainWindow.loadFile(getPackagedRendererIndexPath());
-        }
-    }
-
-    static async loadMainWindow(): Promise<void> {
-        App.rendererLoadingEnabled = true;
-
-        if (!rendererAppName || !App.mainWindow) {
-            return;
-        }
-
-        if (App.loadedMainWindow === App.mainWindow) {
-            return;
-        }
-
-        if (!App.mainWindowLoadPromise) {
-            const mainWindow = App.mainWindow;
-            App.mainWindowLoadPromise = App.loadMainWindowContent(mainWindow)
-                .then(() => {
-                    App.loadedMainWindow = mainWindow;
-                })
-                .finally(() => {
-                    App.mainWindowLoadPromise = null;
-                });
-        }
-
-        await App.mainWindowLoadPromise;
-    }
-
-    static main(app: Electron.App, browserWindow: typeof BrowserWindow) {
-        App.BrowserWindow = browserWindow;
-        App.application = app;
-
-        App.application.on('window-all-closed', App.onWindowAllClosed);
-        if (App.application.isReady()) {
-            App.onReady();
-        } else {
-            App.application.on('ready', App.onReady);
-        }
-        App.application.on('activate', App.onActivate);
-        App.application.on('before-quit', () => {
-            if (App.mainWindow) App.persistWindowState(App.mainWindow);
-        });
-    }
-}
+});
